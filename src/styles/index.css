@@ -241,14 +241,29 @@ p, label {
 }
 
 /* Print Optimization */
+@page {
+  margin: 10mm;
+}
+
 @media print {
-  body {
+  html, body, #root, .app-shell, .app-main, .app-scroll {
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    width: 100% !important;
     background: #FFFFFF !important;
     color: #000000 !important;
     overflow: visible !important;
+    display: block !important;
+    position: static !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
   .no-print, nav, aside, header, .btn, .modal-backdrop-hidden {
     display: none !important;
+  }
+  .print-only-inline {
+    display: inline !important;
   }
   .printable-area {
     display: block !important;
@@ -259,5 +274,96 @@ p, label {
     margin: 0;
     padding: 20px;
     background: #FFFFFF !important;
+  }
+
+  /* Tally-Style GST Report Print Rules */
+  .gst-print-root {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 10px !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+    background: #FFFFFF !important;
+  }
+  .gst-banner {
+    background: #FFFFFF !important;
+    color: #0F172A !important;
+    border: 2px solid #064D3D !important;
+    border-radius: 6px !important;
+    padding: 10px 14px !important;
+    box-shadow: none !important;
+  }
+  .gst-banner h3,
+  .gst-banner strong,
+  .gst-banner span,
+  .gst-banner div {
+    color: #0F172A !important;
+  }
+  .gst-banner .gst-badge-pill {
+    background: #F1F5F9 !important;
+    color: #064D3D !important;
+    border: 1.5px solid #064D3D !important;
+  }
+  .gst-banner .gst-status-pill {
+    background: #FFFFFF !important;
+    color: #064D3D !important;
+    border: 1.5px solid #064D3D !important;
+  }
+  .gst-stats-grid {
+    grid-template-columns: repeat(5, 1fr) !important;
+    gap: 6px !important;
+  }
+  .gst-stats-grid > div {
+    padding: 6px 8px !important;
+    border-radius: 4px !important;
+    background: #FFFFFF !important;
+  }
+  .gst-table-wrap {
+    overflow: visible !important;
+    border: 1px solid #475569 !important;
+    border-radius: 4px !important;
+    box-shadow: none !important;
+  }
+  .gst-table {
+    min-width: 0 !important;
+    width: 100% !important;
+    table-layout: auto !important;
+  }
+  .gst-table thead {
+    display: table-header-group !important;
+  }
+  .gst-table tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+  .gst-table th,
+  .gst-table td {
+    padding: 5px 6px !important;
+    font-size: 9.5px !important;
+    white-space: normal !important;
+    word-break: break-word !important;
+    line-height: 1.3 !important;
+  }
+  .gst-table th {
+    background: #E2ECE6 !important;
+    color: #000000 !important;
+    border-bottom: 1.5px solid #000000 !important;
+  }
+  .gst-table tfoot td {
+    background: #E2ECE6 !important;
+    color: #000000 !important;
+    border-top: 2px solid #000000 !important;
+    border-bottom: 2px solid #000000 !important;
+    font-weight: 800 !important;
+    font-size: 10px !important;
+  }
+  .gst-gstr3b-card {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+    box-shadow: none !important;
+    border: 1px solid #475569 !important;
+    border-radius: 6px !important;
+    padding: 12px !important;
   }
 }

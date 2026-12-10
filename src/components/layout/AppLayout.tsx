@@ -10,9 +10,10 @@ export const AppLayout: React.FC = () => {
   };
 
   return (
-    <div style={{ display: 'flex', width: '100%', height: '100vh', overflow: 'hidden' }}>
+    <div className="app-shell" style={{ display: 'flex', width: '100%', height: '100vh', overflow: 'hidden' }}>
       <Sidebar onNewSaleClick={handleNewSaleClick} />
       <main
+        className="app-main"
         style={{
           flex: 1,
           minWidth: 0,
@@ -25,7 +26,7 @@ export const AppLayout: React.FC = () => {
           position: 'relative',
         }}
       >
-        <div style={{ flex: 1, minWidth: 0, maxWidth: '100%', overflowY: 'auto', overflowX: 'hidden', display: 'flex', flexDirection: 'column' }}>
+        <div className="app-scroll" style={{ flex: 1, minWidth: 0, maxWidth: '100%', overflowY: 'auto', overflowX: 'hidden', display: 'flex', flexDirection: 'column' }}>
           <Outlet />
         </div>
       </main>

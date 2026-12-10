@@ -10,6 +10,7 @@ import {
   Warehouse,
   ReceiptText,
   BarChart3,
+  FileSpreadsheet,
   Settings,
   LogOut,
   UserCheck,
@@ -41,6 +42,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onNewSaleClick: _onNewSaleClic
     { label: 'Suppliers', path: '/suppliers', icon: Truck, roles: ['admin'] },
     { label: 'Expenses', path: '/expenses', icon: ReceiptText, roles: ['admin'] },
     { label: 'Reports', path: '/reports', icon: BarChart3, roles: ['admin'] },
+    { label: 'GST Reports (GSTR-1)', path: '/gst-reports', icon: FileSpreadsheet, roles: ['admin'] },
     { label: 'App Updates', path: '/updates', icon: RefreshCw, roles: ['admin', 'staff'] },
     { label: 'Settings', path: '/settings', icon: Settings, roles: ['admin'] },
   ];

@@ -13,6 +13,7 @@ import { Suppliers } from './pages/Suppliers';
 import { Inventory } from './pages/Inventory';
 import { Expenses } from './pages/Expenses';
 import { Reports } from './pages/Reports';
+import { GstReports } from './pages/GstReports';
 import { Settings } from './pages/Settings';
 import { AppUpdates } from './pages/AppUpdates';
 
@@ -81,6 +82,14 @@ export function App() {
                 element={
                   <ProtectedRoute requiredRole="admin">
                     <Reports />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="gst-reports"
+                element={
+                  <ProtectedRoute requiredRole="admin">
+                    <GstReports />
                   </ProtectedRoute>
                 }
               />
