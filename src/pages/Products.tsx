@@ -86,9 +86,10 @@ export const Products: React.FC = () => {
     });
   };
 
-  const categories = ['ALL', ...Array.from(new Set(products.map(p => p.category)))];
+  const gstProducts = products.filter(p => !p.isNonGst);
+  const categories = ['ALL', ...Array.from(new Set(gstProducts.map(p => p.category)))];
 
-  const filteredProducts = products.filter((p) => {
+  const filteredProducts = gstProducts.filter((p) => {
     const matchesSearch = 
       p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       p.sku.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -299,8 +300,8 @@ export const Products: React.FC = () => {
   return (
     <>
       <Header
-        title="Products & Lighting Catalog"
-        subtitle="Manage showroom inventory, pricing, SKUs, and stock limits"
+        title="Products & Lighting Catalog (GST)"
+        subtitle="Manage GST showroom inventory, pricing, SKUs, and stock limits"
         quickActionLabel={isAdmin ? "Add Product" : undefined}
         onQuickAction={isAdmin ? () => {
           setProductToEdit(null);
@@ -347,7 +348,7 @@ export const Products: React.FC = () => {
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-neutral-600)' }}>
-              Showing {filteredProducts.length} of {products.length} products
+              Showing {filteredProducts.length} of {gstProducts.length} GST products
             </span>
           </div>
         </div>

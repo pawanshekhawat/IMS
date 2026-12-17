@@ -11,6 +11,8 @@ import {
   ReceiptText,
   BarChart3,
   FileSpreadsheet,
+  FileText,
+  Layers,
   Settings,
   LogOut,
   UserCheck,
@@ -35,7 +37,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ onNewSaleClick: _onNewSaleClic
       icon: Receipt,
       roles: ['admin', 'staff']
     },
+    { label: 'Quotations / Estimates', path: '/quotations', icon: FileText, roles: ['admin'] },
     { label: 'Products', path: '/products', icon: Package, roles: ['admin', 'staff'] },
+    { label: 'Without GST Products', path: '/without-gst-products', icon: Layers, roles: ['admin'] },
     { label: 'Customers', path: '/customers', icon: Users, roles: ['admin', 'staff'] },
     { label: 'Inventory', path: '/inventory', icon: Warehouse, roles: ['admin', 'staff'] },
     { label: 'Purchases', path: '/purchases', icon: ShoppingBag, roles: ['admin'] },

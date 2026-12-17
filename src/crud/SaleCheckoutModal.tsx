@@ -11,6 +11,12 @@ interface SaleCheckoutModalProps {
   onClose: () => void;
   cartItems: SaleItem[];
   customers: Customer[];
+  isNonGstBilling?: boolean;
+  initialCustomer?: {
+    customerId?: string;
+    customerName?: string;
+    customerPhone?: string;
+  } | null;
   onSaleCompleted: (completedSale: Sale) => void;
 }
 
@@ -21,6 +27,8 @@ export const SaleCheckoutModal: React.FC<SaleCheckoutModalProps> = ({
   onClose,
   cartItems,
   customers,
+  isNonGstBilling = false,
+  initialCustomer = null,
   onSaleCompleted,
 }) => {
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
@@ -40,12 +48,15 @@ export const SaleCheckoutModal: React.FC<SaleCheckoutModalProps> = ({
   const [upiAmountInput, setUpiAmountInput] = useState<string>('');
 
   const subtotal = cartItems.reduce((sum, item) => sum + item.total, 0);
-  const taxRate = 18;
+  const taxRate = isNonGstBilling ? 0 : 18;
 
   let taxAmount = 0;
   let grandTotal = 0;
 
-  if (taxMode === 'included') {
+  if (isNonGstBilling) {
+    taxAmount = 0;
+    grandTotal = Math.max(0, subtotal - discountAmount);
+  } else if (taxMode === 'included') {
     // GST is calculated inside actual product price: Net Base = subtotal - discountAmount
     const netBase = Math.max(0, subtotal - discountAmount);
     taxAmount = Math.round(((netBase * 18 / 118) + Number.EPSILON) * 100) / 100;
@@ -79,8 +90,13 @@ export const SaleCheckoutModal: React.FC<SaleCheckoutModalProps> = ({
       setCashAmountInput('');
       setUpiAmountInput('');
       setError('');
+      if (initialCustomer) {
+        setSelectedCustomerId(initialCustomer.customerId || '');
+        setCustomerName(initialCustomer.customerName || '');
+        setCustomerPhone(initialCustomer.customerPhone || '');
+      }
     }
-  }, [isOpen]);
+  }, [isOpen, initialCustomer]);
 
   const effectiveCashAmount = paymentMethod === 'Split (Cash + UPI)' ? Number(cashAmountInput || 0) : 0;
   const effectiveUpiAmount = paymentMethod === 'Split (Cash + UPI)' ? Number(upiAmountInput || 0) : 0;
@@ -150,12 +166,13 @@ export const SaleCheckoutModal: React.FC<SaleCheckoutModalProps> = ({
         customerName: customerName.trim(),
         customerPhone: customerPhone.trim() || undefined,
         customerAddress: selectedCustomerId && selectedCustomer?.address ? selectedCustomer.address : undefined,
-        customerGstin: selectedCustomerId && selectedCustomer?.gstin ? selectedCustomer.gstin : undefined,
+        customerGstin: !isNonGstBilling && selectedCustomerId && selectedCustomer?.gstin ? selectedCustomer.gstin : undefined,
         items: cartItems,
         subtotal,
         taxRate,
         taxAmount,
-        taxMode,
+        taxMode: isNonGstBilling ? undefined : taxMode,
+        isNonGst: isNonGstBilling,
         discountAmount,
         grandTotal,
         paidAmount: effectivePaidAmount,
@@ -180,8 +197,8 @@ export const SaleCheckoutModal: React.FC<SaleCheckoutModalProps> = ({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title="Complete Sale & Checkout"
-      subtitle={`${cartItems.length} items in cart • Ready for billing`}
+      title={isNonGstBilling ? 'Without-GST Billing & Checkout' : 'Complete Sale & Checkout'}
+      subtitle={`${cartItems.length} items in cart • ${isNonGstBilling ? 'Retail Cash Memo (No GST)' : 'GST Tax Invoice Ready'}`}
       maxWidth="620px"
       footer={
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', width: '100%' }}>
@@ -276,7 +293,7 @@ export const SaleCheckoutModal: React.FC<SaleCheckoutModalProps> = ({
         </div>
 
         {/* Payment Method & GST */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: isNonGstBilling ? '1fr' : '1fr 1fr', gap: '12px' }}>
           <Select
             label="Payment Mode"
             value={paymentMethod}
@@ -286,18 +303,20 @@ export const SaleCheckoutModal: React.FC<SaleCheckoutModalProps> = ({
             }}
             options={PAYMENT_METHODS.map(m => ({ value: m, label: m }))}
           />
-          <Select
-            label="GST Option"
-            value={taxMode}
-            onChange={(e) => {
-              setTaxMode(e.target.value as 'included' | 'added');
-              setIsCustomPaid(false);
-            }}
-            options={[
-              { value: 'included', label: 'GST Already Paid / Included (in Product Price)' },
-              { value: 'added', label: '+18% GST (Added on Subtotal)' },
-            ]}
-          />
+          {!isNonGstBilling && (
+            <Select
+              label="GST Option"
+              value={taxMode}
+              onChange={(e) => {
+                setTaxMode(e.target.value as 'included' | 'added');
+                setIsCustomPaid(false);
+              }}
+              options={[
+                { value: 'included', label: 'GST Already Paid / Included (in Product Price)' },
+                { value: 'added', label: '+18% GST (Added on Subtotal)' },
+              ]}
+            />
+          )}
         </div>
 
         {/* Split Payment (Cash + UPI) Fields OR Single Mode Paid Amount */}

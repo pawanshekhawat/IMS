@@ -9,7 +9,8 @@ import type {
   Purchase, 
   Expense, 
   StockMovement, 
-  DashboardStats 
+  DashboardStats,
+  Quotation 
 } from '../types';
 
 export type CacheEntity = 
@@ -19,7 +20,8 @@ export type CacheEntity =
   | 'sales' 
   | 'purchases' 
   | 'expenses' 
-  | 'stockMovements';
+  | 'stockMovements'
+  | 'quotations';
 
 export interface IDataService {
   // Products
@@ -70,6 +72,12 @@ export interface IDataService {
   getDashboardStats(): Promise<DashboardStats>;
   getStockAlertCounts(): Promise<{ low: number; out: number }>;
 
+  // Quotations (Admin Only)
+  getQuotations(forceRefresh?: boolean): Promise<Quotation[]>;
+  createQuotation(quotation: Omit<Quotation, 'id' | 'createdAt' | 'quoteNumber'>): Promise<Quotation>;
+  updateQuotation(id: string, updates: Partial<Quotation>): Promise<Quotation>;
+  deleteQuotation(id: string): Promise<void>;
+
   // Cache Management
   invalidateCache(entity?: CacheEntity): void;
 }
@@ -105,6 +113,7 @@ interface MemoryCache {
   purchases: Purchase[] | null;
   expenses: Expense[] | null;
   stockMovements: StockMovement[] | null;
+  quotations: Quotation[] | null;
 }
 
 class SupabaseDataServiceImpl implements IDataService {
@@ -120,6 +129,7 @@ class SupabaseDataServiceImpl implements IDataService {
     purchases: null,
     expenses: null,
     stockMovements: null,
+    quotations: null,
   };
 
   public invalidateCache(entity?: CacheEntity): void {
@@ -134,6 +144,7 @@ class SupabaseDataServiceImpl implements IDataService {
         purchases: null,
         expenses: null,
         stockMovements: null,
+        quotations: null,
       };
     }
   }
@@ -625,7 +636,8 @@ class SupabaseDataServiceImpl implements IDataService {
     rateLimiter.enforceLimit('create_sale_limit', 15, 60 * 1000, 'create sales invoices');
 
     const now = new Date().toISOString();
-    const invoiceNumber = `INV-${Date.now().toString().slice(-6)}`;
+    const prefix = saleData.isNonGst ? 'NG' : 'INV';
+    const invoiceNumber = `${prefix}-${Date.now().toString().slice(-6)}`;
     const sale: Sale = {
       ...saleData,
       id: `sale_${Date.now()}`,
@@ -1352,6 +1364,124 @@ class SupabaseDataServiceImpl implements IDataService {
   }
 
   // ==========================================
+  // QUOTATIONS & ESTIMATES (Admin Only - Live Supabase Cloud via store_profile 'qtn_%')
+  // ==========================================
+  async getQuotations(forceRefresh = false): Promise<Quotation[]> {
+    this.ensureAdminRole('view and manage customer quotations');
+
+    if (!forceRefresh && this.cache.quotations !== null) {
+      return [...this.cache.quotations];
+    }
+
+    const supabase = getRequiredSupabase();
+    const { data, error } = await supabase
+      .from('store_profile')
+      .select('*')
+      .like('id', 'qtn_%')
+      .order('updated_at', { ascending: false });
+
+    if (error) {
+      console.error('Supabase getQuotations error:', error);
+      throw new Error(`Failed to load quotations from cloud database: ${error.message}`);
+    }
+
+    const list: Quotation[] = [];
+    for (const row of data || []) {
+      const mapped = this.mapQuotationFromDb(row);
+      if (mapped) list.push(mapped);
+    }
+
+    list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    this.cache.quotations = list;
+    return [...list];
+  }
+
+  async createQuotation(
+    quotationData: Omit<Quotation, 'id' | 'createdAt' | 'quoteNumber'>
+  ): Promise<Quotation> {
+    this.ensureAdminRole('create customer quotations');
+    rateLimiter.enforceLimit('create_quotation_limit', 20, 60 * 1000, 'create quotations');
+
+    const now = new Date().toISOString();
+    const quoteNumber = `QTN-${Date.now().toString().slice(-6)}`;
+    const quotation: Quotation = {
+      ...quotationData,
+      id: `qtn_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      quoteNumber,
+      createdAt: now,
+    };
+
+    if (this.cache.quotations) {
+      this.cache.quotations = [quotation, ...this.cache.quotations];
+    }
+
+    const supabase = getRequiredSupabase();
+    const { error } = await supabase.from('store_profile').insert(this.mapQuotationToDb(quotation));
+    if (error) {
+      if (this.cache.quotations) {
+        this.cache.quotations = this.cache.quotations.filter(q => q.id !== quotation.id);
+      }
+      console.error('Supabase createQuotation error:', error);
+      throw new Error(`Failed to save quotation in cloud database: ${error.message}`);
+    }
+
+    return quotation;
+  }
+
+  async updateQuotation(id: string, updates: Partial<Quotation>): Promise<Quotation> {
+    this.ensureAdminRole('update customer quotations');
+
+    const list = await this.getQuotations();
+    const existing = list.find(q => q.id === id);
+    if (!existing) {
+      throw new Error(`Quotation with ID ${id} not found.`);
+    }
+
+    const updated: Quotation = {
+      ...existing,
+      ...updates,
+      id: existing.id,
+      quoteNumber: updates.quoteNumber || existing.quoteNumber,
+    };
+
+    if (this.cache.quotations) {
+      this.cache.quotations = this.cache.quotations.map(q => (q.id === id ? updated : q));
+    }
+
+    const supabase = getRequiredSupabase();
+    const { error } = await supabase
+      .from('store_profile')
+      .update(this.mapQuotationToDb(updated))
+      .eq('id', id);
+
+    if (error) {
+      if (this.cache.quotations) {
+        this.cache.quotations = this.cache.quotations.map(q => (q.id === id ? existing : q));
+      }
+      console.error('Supabase updateQuotation error:', error);
+      throw new Error(`Failed to update quotation in cloud database: ${error.message}`);
+    }
+
+    return updated;
+  }
+
+  async deleteQuotation(id: string): Promise<void> {
+    this.ensureAdminRole('delete customer quotations');
+    const prev = this.cache.quotations;
+    if (this.cache.quotations) {
+      this.cache.quotations = this.cache.quotations.filter(q => q.id !== id);
+    }
+
+    const supabase = getRequiredSupabase();
+    const { error } = await supabase.from('store_profile').delete().eq('id', id);
+    if (error) {
+      this.cache.quotations = prev;
+      console.error('Supabase deleteQuotation error:', error);
+      throw new Error(`Failed to delete quotation from cloud database: ${error.message}`);
+    }
+  }
+
+  // ==========================================
   // DATABASE MAPPER HELPERS (CamelCase <-> Snake_Case)
   // ==========================================
   private mapProductFromDb(row: any): Product {
@@ -1370,6 +1500,7 @@ class SupabaseDataServiceImpl implements IDataService {
       unit: 'pcs',
       location: row.shelf_location || '',
       imageUrl: row.photo_url || '',
+      isNonGst: row.color_temperature === 'NON_GST',
       status: qty <= 0 ? 'out_of_stock' : qty <= min ? 'low_stock' : 'in_stock',
       createdAt: row.created_at || new Date().toISOString(),
       updatedAt: row.updated_at || new Date().toISOString(),
@@ -1389,6 +1520,7 @@ class SupabaseDataServiceImpl implements IDataService {
       min_stock_threshold: p.minStockLevel,
       shelf_location: p.location,
       photo_url: p.imageUrl,
+      color_temperature: p.isNonGst ? 'NON_GST' : 'GST',
       status: 'ACTIVE',
       updated_at: new Date().toISOString(),
     };
@@ -1458,6 +1590,7 @@ class SupabaseDataServiceImpl implements IDataService {
     let customerGstin: string | undefined;
     let taxMode: 'included' | 'added' | undefined;
     let taxRate = 18;
+    let isNonGst = typeof row.invoice_number === 'string' && row.invoice_number.startsWith('NG-');
 
     if (row.notes && row.notes.includes('<!--PAYMENT_META:')) {
       try {
@@ -1472,6 +1605,7 @@ class SupabaseDataServiceImpl implements IDataService {
           if (meta.customerGstin) customerGstin = meta.customerGstin;
           if (meta.taxMode) taxMode = meta.taxMode;
           if (meta.taxRate !== undefined) taxRate = Number(meta.taxRate);
+          if (meta.isNonGst !== undefined) isNonGst = Boolean(meta.isNonGst);
           cleanNotes = row.notes.replace(/<!--PAYMENT_META:.*?-->/, '').trim();
         }
       } catch (e) {
@@ -1491,6 +1625,9 @@ class SupabaseDataServiceImpl implements IDataService {
     const discountAmount = Number(row.discount || 0);
     const grandTotal = Number(row.total_amount || 0);
     const taxAmount = Number(row.tax_amount || 0);
+    if (isNonGst) {
+      taxRate = 0;
+    }
 
     // If taxMode wasn't stored, deduce it: if grandTotal equals subtotal - discount, tax was included
     if (!taxMode && taxAmount > 0) {
@@ -1513,6 +1650,7 @@ class SupabaseDataServiceImpl implements IDataService {
       taxRate,
       taxAmount,
       taxMode,
+      isNonGst,
       discountAmount,
       grandTotal,
       paidAmount,
@@ -1537,6 +1675,7 @@ class SupabaseDataServiceImpl implements IDataService {
     if (s.customerGstin) paymentMeta.customerGstin = s.customerGstin;
     if (s.taxMode) paymentMeta.taxMode = s.taxMode;
     if (s.taxRate !== undefined) paymentMeta.taxRate = s.taxRate;
+    if (s.isNonGst !== undefined) paymentMeta.isNonGst = s.isNonGst;
 
     if (Object.keys(paymentMeta).length > 0) {
       const metaTag = `<!--PAYMENT_META:${JSON.stringify(paymentMeta)}-->`;
@@ -1649,6 +1788,71 @@ class SupabaseDataServiceImpl implements IDataService {
       new_quantity: m.newStock,
       reference_id: m.referenceId || null,
       reason: m.reason,
+    };
+  }
+
+  private mapQuotationFromDb(row: any): Quotation | null {
+    try {
+      const payload = row.address ? JSON.parse(row.address) : {};
+      return {
+        id: row.id,
+        quoteNumber: row.tagline || 'QTN-0000',
+        customerId: payload.customerId,
+        customerName: row.name || payload.customerName || 'Customer',
+        customerPhone: row.phone || payload.customerPhone || undefined,
+        customerEmail: row.email || payload.customerEmail || undefined,
+        customerAddress: payload.customerAddress || undefined,
+        customerGstin: payload.customerGstin || undefined,
+        referenceTitle: payload.referenceTitle || undefined,
+        items: Array.isArray(payload.items) ? payload.items : [],
+        subtotal: Number(payload.subtotal || 0),
+        discountAmount: Number(payload.discountAmount || 0),
+        taxMode: payload.taxMode || 'included',
+        taxRate: Number(payload.taxRate ?? 18),
+        taxAmount: Number(payload.taxAmount || 0),
+        grandTotal: Number(payload.grandTotal || 0),
+        validUntil: payload.validUntil || new Date().toISOString().split('T')[0],
+        status: payload.status || (row.gstin as any) || 'Draft',
+        notes: payload.notes || undefined,
+        createdAt: payload.createdAt || row.updated_at || new Date().toISOString(),
+      };
+    } catch (err) {
+      console.warn('Skipping malformed quotation row:', row?.id, err);
+      return null;
+    }
+  }
+
+  private mapQuotationToDb(q: Quotation): any {
+    const payload = {
+      customerId: q.customerId,
+      customerName: q.customerName,
+      customerPhone: q.customerPhone,
+      customerEmail: q.customerEmail,
+      customerAddress: q.customerAddress,
+      customerGstin: q.customerGstin,
+      referenceTitle: q.referenceTitle,
+      items: q.items,
+      subtotal: q.subtotal,
+      discountAmount: q.discountAmount,
+      taxMode: q.taxMode,
+      taxRate: q.taxRate,
+      taxAmount: q.taxAmount,
+      grandTotal: q.grandTotal,
+      validUntil: q.validUntil,
+      status: q.status,
+      notes: q.notes,
+      createdAt: q.createdAt,
+    };
+
+    return {
+      id: q.id,
+      name: q.customerName,
+      tagline: q.quoteNumber,
+      gstin: q.status,
+      phone: q.customerPhone || '',
+      email: q.customerEmail || '',
+      address: JSON.stringify(payload),
+      updated_at: new Date().toISOString(),
     };
   }
 }

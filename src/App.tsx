@@ -6,7 +6,9 @@ import { AppLayout } from './components/layout/AppLayout';
 import { Login } from './pages/Login';
 import { Dashboard } from './pages/Dashboard';
 import { Products } from './pages/Products';
+import { NonGstProducts } from './pages/NonGstProducts';
 import { SalesBilling } from './pages/SalesBilling';
+import { Quotations } from './pages/Quotations';
 import { Customers } from './pages/Customers';
 import { Purchases } from './pages/Purchases';
 import { Suppliers } from './pages/Suppliers';
@@ -90,6 +92,22 @@ export function App() {
                 element={
                   <ProtectedRoute requiredRole="admin">
                     <GstReports />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="without-gst-products"
+                element={
+                  <ProtectedRoute requiredRole="admin">
+                    <NonGstProducts />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="quotations"
+                element={
+                  <ProtectedRoute requiredRole="admin">
+                    <Quotations />
                   </ProtectedRoute>
                 }
               />

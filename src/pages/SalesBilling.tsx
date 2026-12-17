@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useLocation } from 'react-router-dom';
 import { 
   Search, 
   Plus, 
@@ -22,7 +23,7 @@ import { Input } from '../components/ui/Input';
 import { Table, type TableColumn } from '../components/ui/Table';
 import { ConfirmModal } from '../components/ui/ConfirmModal';
 import { dataService } from '../services/dataService';
-import type { Product, Customer, Sale, SaleItem } from '../types';
+import type { Product, Customer, Sale, SaleItem, Quotation } from '../types';
 import { SaleCheckoutModal } from '../crud/SaleCheckoutModal';
 import { InvoicePrintModal } from '../crud/InvoicePrintModal';
 import { DeleteRecordModal } from '../crud/DeleteRecordModal';
@@ -33,11 +34,22 @@ import { useAuth } from '../context/AuthContext';
 
 export const SalesBilling: React.FC = () => {
   const { isAdmin } = useAuth();
+  const location = useLocation();
   const [activeTab, setActiveTab] = useState<'pos' | 'history' | 'pending'>('pos');
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [salesHistory, setSalesHistory] = useState<Sale[]>([]);
   
+  // Separate GST vs Without-GST POS Billing Mode
+  const [billingMode, setBillingMode] = useState<'gst' | 'non_gst'>('gst');
+  const [showAllCatalogInMode, setShowAllCatalogInMode] = useState<boolean>(false);
+  const [historyFilter, setHistoryFilter] = useState<'ALL' | 'GST' | 'NON_GST'>('ALL');
+  const [checkoutInitialCustomer, setCheckoutInitialCustomer] = useState<{
+    customerId?: string;
+    customerName?: string;
+    customerPhone?: string;
+  } | null>(null);
+
   // POS Cart State
   const [cart, setCart] = useState<SaleItem[]>([]);
   const [searchFilter, setSearchFilter] = useState('');
@@ -103,6 +115,38 @@ export const SalesBilling: React.FC = () => {
   useEffect(() => {
     loadData();
   }, []);
+
+  // Support converting a Quotation into a POS Bill
+  useEffect(() => {
+    const state = location.state as { fromQuotation?: Quotation } | null;
+    if (state?.fromQuotation) {
+      const q = state.fromQuotation;
+      setActiveTab('pos');
+      setBillingMode(q.taxMode === 'none' ? 'non_gst' : 'gst');
+      setShowAllCatalogInMode(true);
+      const mappedCart: SaleItem[] = (q.items || [])
+        .filter(i => i.productId)
+        .map(i => ({
+          productId: i.productId as string,
+          productName: i.productName,
+          sku: i.sku,
+          unitPrice: i.unitPrice,
+          costPrice: i.costPrice || 0,
+          quantity: i.quantity,
+          unit: i.unit,
+          total: i.total,
+        }));
+      if (mappedCart.length > 0) {
+        setCart(mappedCart);
+      }
+      setCheckoutInitialCustomer({
+        customerId: q.customerId,
+        customerName: q.customerName,
+        customerPhone: q.customerPhone,
+      });
+      window.history.replaceState({}, document.title);
+    }
+  }, [location.state]);
 
   const handleAddToCart = (product: Product) => {
     if (product.stockQuantity <= 0) {
@@ -178,11 +222,38 @@ export const SalesBilling: React.FC = () => {
     }
   };
 
+  const handleSwitchBillingMode = (nextMode: 'gst' | 'non_gst') => {
+    if (nextMode === billingMode) return;
+    if (cart.length > 0) {
+      setConfirmDialog({
+        isOpen: true,
+        title: `Switch to ${nextMode === 'non_gst' ? 'Without GST Billing' : 'GST Billing'}?`,
+        message: 'You currently have items in the billing cart. Switching billing mode will clear the current cart so GST and Without-GST bills stay separate.',
+        confirmText: 'Clear Cart & Switch',
+        variant: 'warning',
+        isAlertOnly: false,
+        onConfirm: () => {
+          setCart([]);
+          setSelectedCategory('ALL');
+          setBillingMode(nextMode);
+          setConfirmDialog(prev => ({ ...prev, isOpen: false }));
+        },
+      });
+      return;
+    }
+    setSelectedCategory('ALL');
+    setBillingMode(nextMode);
+  };
+
   const cartSubtotal = cart.reduce((sum, item) => sum + item.total, 0);
 
-  const categories = ['ALL', ...Array.from(new Set(products.map(p => p.category)))];
+  const modeScopedProducts = showAllCatalogInMode
+    ? products
+    : products.filter(p => (billingMode === 'non_gst' ? Boolean(p.isNonGst) : !p.isNonGst));
 
-  const filteredProducts = products.filter(p => {
+  const categories = ['ALL', ...Array.from(new Set(modeScopedProducts.map(p => p.category)))];
+
+  const filteredProducts = modeScopedProducts.filter(p => {
     const matchesCategory = selectedCategory === 'ALL' || p.category === selectedCategory;
     const matchesSearch = 
       p.name.toLowerCase().includes(searchFilter.toLowerCase()) ||
@@ -191,13 +262,26 @@ export const SalesBilling: React.FC = () => {
     return matchesCategory && matchesSearch;
   });
 
+  const filteredSalesHistory = salesHistory.filter(s => {
+    if (historyFilter === 'GST') return !s.isNonGst;
+    if (historyFilter === 'NON_GST') return Boolean(s.isNonGst);
+    return true;
+  });
+
   const historyColumns: TableColumn<Sale>[] = [
     {
       header: 'Invoice #',
       accessor: (s) => (
         <div>
-          <span style={{ fontWeight: 800, color: 'var(--color-primary-800)' }}>{s.invoiceNumber}</span>
-          <span style={{ fontSize: '11px', color: 'var(--color-neutral-500)', display: 'block' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <span style={{ fontWeight: 800, color: s.isNonGst ? '#92400E' : 'var(--color-primary-800)' }}>
+              {s.invoiceNumber}
+            </span>
+            <Badge variant={s.isNonGst ? 'warning' : 'success'} size="sm">
+              {s.isNonGst ? 'Without GST' : 'GST'}
+            </Badge>
+          </div>
+          <span style={{ fontSize: '11px', color: 'var(--color-neutral-500)', display: 'block', marginTop: '2px' }}>
             {new Date(s.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
           </span>
         </div>
@@ -628,7 +712,67 @@ export const SalesBilling: React.FC = () => {
           height: 'calc(100vh - 160px)',
         }}>
           {/* Left Column: Product Selection Grid */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', overflow: 'hidden' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', overflow: 'hidden' }}>
+            {/* Separate Billing Mode Selector (GST vs Without GST) */}
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '8px 14px',
+              borderRadius: 'var(--radius-lg)',
+              backgroundColor: billingMode === 'non_gst' ? '#FFFBEB' : '#ECFDF5',
+              border: `1.5px solid ${billingMode === 'non_gst' ? '#FCD34D' : '#86EFAC'}`,
+              flexWrap: 'wrap',
+              gap: '10px',
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <button
+                  type="button"
+                  onClick={() => handleSwitchBillingMode('gst')}
+                  style={{
+                    padding: '6px 14px',
+                    borderRadius: '9999px',
+                    border: 'none',
+                    cursor: 'pointer',
+                    fontSize: '12px',
+                    fontWeight: 800,
+                    backgroundColor: billingMode === 'gst' ? '#064D3D' : '#FFFFFF',
+                    color: billingMode === 'gst' ? '#FFFFFF' : '#334155',
+                    boxShadow: billingMode === 'gst' ? '0 2px 6px rgba(6,77,61,0.2)' : 'none',
+                  }}
+                >
+                  GST Billing (Tax Invoice)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSwitchBillingMode('non_gst')}
+                  style={{
+                    padding: '6px 14px',
+                    borderRadius: '9999px',
+                    border: 'none',
+                    cursor: 'pointer',
+                    fontSize: '12px',
+                    fontWeight: 800,
+                    backgroundColor: billingMode === 'non_gst' ? '#D97706' : '#FFFFFF',
+                    color: billingMode === 'non_gst' ? '#FFFFFF' : '#334155',
+                    boxShadow: billingMode === 'non_gst' ? '0 2px 6px rgba(217,119,6,0.25)' : 'none',
+                  }}
+                >
+                  Without GST Billing (Separate)
+                </button>
+              </div>
+
+              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', fontWeight: 600, color: '#475569', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={showAllCatalogInMode}
+                  onChange={(e) => setShowAllCatalogInMode(e.target.checked)}
+                  style={{ accentColor: '#064D3D' }}
+                />
+                Show both GST & Non-GST items
+              </label>
+            </div>
+
             {/* Top Bar: Barcode scan + Search */}
             <div style={{ display: 'flex', gap: '12px' }}>
               <div style={{ flex: 1 }}>
@@ -818,7 +962,7 @@ export const SalesBilling: React.FC = () => {
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <ShoppingCart size={18} color="var(--color-primary-800)" />
                 <h3 style={{ fontSize: '15px', fontWeight: 800, color: 'var(--color-neutral-900)' }}>
-                  Current Bill Cart
+                  {billingMode === 'non_gst' ? 'Without-GST Bill Cart' : 'GST Bill Cart'}
                 </h3>
               </div>
               {cart.length > 0 && (
@@ -944,7 +1088,7 @@ export const SalesBilling: React.FC = () => {
                 onClick={() => setIsCheckoutModalOpen(true)}
                 style={{ width: '100%', fontWeight: 800 }}
               >
-                Checkout & Print Bill
+                {billingMode === 'non_gst' ? 'Checkout Without-GST Bill' : 'Checkout & Print GST Bill'}
               </Button>
             </div>
           </div>
@@ -952,8 +1096,35 @@ export const SalesBilling: React.FC = () => {
       ) : activeTab === 'history' ? (
         /* Sales Invoices History View */
         <div style={{ padding: '24px 28px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          {isAdmin && salesHistory.length > 0 && (
-            <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              {[
+                { id: 'ALL', label: `All Bills (${salesHistory.length})` },
+                { id: 'GST', label: `GST Invoices (${salesHistory.filter(s => !s.isNonGst).length})` },
+                { id: 'NON_GST', label: `Without GST Bills (${salesHistory.filter(s => s.isNonGst).length})` },
+              ].map(f => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setHistoryFilter(f.id as 'ALL' | 'GST' | 'NON_GST')}
+                  style={{
+                    padding: '6px 14px',
+                    borderRadius: '9999px',
+                    border: '1px solid',
+                    borderColor: historyFilter === f.id ? 'var(--color-primary-800)' : 'var(--color-neutral-300)',
+                    backgroundColor: historyFilter === f.id ? 'var(--color-primary-800)' : '#FFFFFF',
+                    color: historyFilter === f.id ? '#FFFFFF' : 'var(--color-neutral-700)',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            {isAdmin && salesHistory.length > 0 && (
               <Button
                 variant="outlined"
                 size="sm"
@@ -963,12 +1134,12 @@ export const SalesBilling: React.FC = () => {
               >
                 Clear Complete Sales History ({salesHistory.length} Invoices)
               </Button>
-            </div>
-          )}
+            )}
+          </div>
 
           <Table
             columns={historyColumns}
-            data={salesHistory}
+            data={filteredSalesHistory}
             keyExtractor={(s) => s.id}
             emptyMessage="No completed invoices found."
           />
@@ -1218,8 +1389,11 @@ export const SalesBilling: React.FC = () => {
         onClose={() => setIsCheckoutModalOpen(false)}
         cartItems={cart}
         customers={customers}
+        isNonGstBilling={billingMode === 'non_gst'}
+        initialCustomer={checkoutInitialCustomer}
         onSaleCompleted={(completedSale) => {
           setCart([]);
+          setCheckoutInitialCustomer(null);
           loadData();
           setSaleForPrint(completedSale);
         }}

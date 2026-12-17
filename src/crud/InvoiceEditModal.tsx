@@ -92,13 +92,17 @@ export const InvoiceEditModal: React.FC<InvoiceEditModalProps> = ({
   }, [sale, isOpen]);
 
   // Calculations
+  const isNonGstSale = Boolean(sale?.isNonGst);
   const subtotal = items.reduce((sum, i) => sum + (i.unitPrice * i.quantity), 0);
-  const taxRate = 18;
+  const taxRate = isNonGstSale ? 0 : 18;
 
   let taxAmount = 0;
   let grandTotal = 0;
 
-  if (taxMode === 'included') {
+  if (isNonGstSale) {
+    taxAmount = 0;
+    grandTotal = Math.max(0, subtotal - discountAmount);
+  } else if (taxMode === 'included') {
     // Reverted to 118: GST is calculated inside actual product price
     const netBase = Math.max(0, subtotal - discountAmount);
     taxAmount = Math.round(((netBase * 18 / 118) + Number.EPSILON) * 100) / 100;
@@ -234,7 +238,8 @@ export const InvoiceEditModal: React.FC<InvoiceEditModalProps> = ({
         subtotal,
         taxRate,
         taxAmount,
-        taxMode,
+        taxMode: isNonGstSale ? undefined : taxMode,
+        isNonGst: isNonGstSale,
         discountAmount,
         grandTotal,
         paidAmount: effectivePaidAmount,

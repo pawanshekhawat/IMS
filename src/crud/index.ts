@@ -10,3 +10,4 @@ export * from './InvoicePrintModal';
 export * from './InvoiceEditModal';
 export * from './ReceivePaymentModal';
 export * from './DeleteRecordModal';
+export * from './QuotationPrintModal';

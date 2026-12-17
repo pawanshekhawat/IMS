@@ -16,6 +16,7 @@ export interface Product {
   supplierId?: string;
   supplierName?: string;
   status: StockStatus;
+  isNonGst?: boolean;
   imageUrl?: string;
   createdAt: string;
   updatedAt: string;
@@ -66,6 +67,7 @@ export interface Sale {
   customerId?: string;
   customerName: string;
   customerPhone?: string;
+  customerEmail?: string;
   customerAddress?: string;
   customerGstin?: string;
   items: SaleItem[];
@@ -73,6 +75,7 @@ export interface Sale {
   taxRate: number; // percentage, e.g. 18 for GST
   taxAmount: number;
   taxMode?: 'included' | 'added';
+  isNonGst?: boolean;
   discountAmount: number;
   grandTotal: number;
   paidAmount?: number;
@@ -182,4 +185,42 @@ export interface UserSession {
   expiresAt?: number;
   lastActiveTime?: number;
   timeoutMinutes?: number;
+}
+
+export type QuotationStatus = 'Draft' | 'Sent' | 'Accepted' | 'Converted' | 'Expired';
+
+export interface QuotationItem {
+  productId?: string;
+  productName: string;
+  sku: string;
+  unitPrice: number;
+  catalogPrice?: number;
+  costPrice?: number;
+  quantity: number;
+  unit: string;
+  total: number;
+  isNonGst?: boolean;
+}
+
+export interface Quotation {
+  id: string;
+  quoteNumber: string;
+  customerId?: string;
+  customerName: string;
+  customerPhone?: string;
+  customerEmail?: string;
+  customerAddress?: string;
+  customerGstin?: string;
+  referenceTitle?: string;
+  items: QuotationItem[];
+  subtotal: number;
+  discountAmount: number;
+  taxMode: 'included' | 'added' | 'none';
+  taxRate: number;
+  taxAmount: number;
+  grandTotal: number;
+  validUntil: string;
+  status: QuotationStatus;
+  notes?: string;
+  createdAt: string;
 }

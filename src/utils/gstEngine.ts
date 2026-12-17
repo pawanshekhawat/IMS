@@ -399,6 +399,9 @@ export function buildGstr1Report(
 
   const periodSales = sales
     .filter(s => {
+      if (s.isNonGst || (s.invoiceNumber && s.invoiceNumber.startsWith('NG-'))) {
+        return false;
+      }
       const d = new Date(s.createdAt);
       return d >= fromDate && d <= toDate;
     })

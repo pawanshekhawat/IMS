@@ -215,13 +215,13 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
                   {storeProfile.address || 'Shivam Heights, Ramlila Maidan, Tilak Nagar, Sikar, Rajasthan 332001'}
                 </p>
                 <p style={{ fontSize: '11px', color: '#6B7280', margin: '2px 0 0 0' }}>
-                  GSTIN: {storeProfile.gstin || '05AAACG1234F1Z8'} | Phone: {storeProfile.phone || '+91 98970 12345'}
+                  {!sale.isNonGst ? `GSTIN: ${storeProfile.gstin || '05AAACG1234F1Z8'} | ` : ''}Phone: {storeProfile.phone || '+91 98970 12345'}
                 </p>
               </div>
               <div style={{ textAlign: 'right' }}>
                 <span style={{
                   display: 'inline-block',
-                  backgroundColor: '#064D3D',
+                  backgroundColor: sale.isNonGst ? '#334155' : '#064D3D',
                   color: '#FFFFFF',
                   padding: '4px 12px',
                   borderRadius: '4px',
@@ -230,7 +230,7 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
                   textTransform: 'uppercase',
                   letterSpacing: '0.05em',
                 }}>
-                  Tax Invoice
+                  {sale.isNonGst ? 'Retail Bill' : 'Tax Invoice'}
                 </span>
                 <p style={{ fontSize: '13px', fontWeight: 700, margin: '8px 0 2px 0' }}>
                   {sale.invoiceNumber}
@@ -263,10 +263,10 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
                         {sale.customerAddress || customerDetails?.address}
                       </p>
                     )}
-                    {((sale.customerGstin || customerDetails?.gstin) || (sale.customerPhone || customerDetails?.phone)) && (
+                    {((!sale.isNonGst && (sale.customerGstin || customerDetails?.gstin)) || (sale.customerPhone || customerDetails?.phone)) && (
                       <p style={{ fontSize: '11px', color: '#6B7280', margin: '2px 0 0 0' }}>
-                        {(sale.customerGstin || customerDetails?.gstin) ? `GSTIN: ${sale.customerGstin || customerDetails?.gstin}` : ''}
-                        {((sale.customerGstin || customerDetails?.gstin) && (sale.customerPhone || customerDetails?.phone)) ? ' | ' : ''}
+                        {!sale.isNonGst && (sale.customerGstin || customerDetails?.gstin) ? `GSTIN: ${sale.customerGstin || customerDetails?.gstin}` : ''}
+                        {(!sale.isNonGst && (sale.customerGstin || customerDetails?.gstin) && (sale.customerPhone || customerDetails?.phone)) ? ' | ' : ''}
                         {(sale.customerPhone || customerDetails?.phone) ? `Mobile: ${sale.customerPhone || customerDetails?.phone}` : ''}
                       </p>
                     )}
@@ -430,7 +430,7 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
               <p style={{ margin: '2px 0', fontSize: '11px', color: '#374151' }}>Showroom - Sikar, Rajasthan</p>
               <p style={{ margin: '2px 0', fontSize: '10px', color: '#4B5563' }}>Ph: {storeProfile.phone || '+91 98970 12345'}</p>
               <p style={{ margin: '6px 0 0 0', borderTop: '1px dashed #000', paddingTop: '6px', fontWeight: 700 }}>
-                Inv: {sale.invoiceNumber}
+                {sale.isNonGst ? 'Bill' : 'Inv'}: {sale.invoiceNumber}
               </p>
               <p style={{ margin: 0, fontSize: '10px', color: '#6B7280' }}>{formattedDate}</p>
               <p style={{ margin: '4px 0 0 0', fontSize: '11px', fontWeight: 700 }}>Cust: {sale.customerName}</p>
@@ -439,10 +439,10 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
                   {(sale.customerAddress || customerDetails?.address) && (
                     <p style={{ margin: '1px 0 0 0', fontSize: '10px', color: '#4B5563' }}>{sale.customerAddress || customerDetails?.address}</p>
                   )}
-                  {((sale.customerGstin || customerDetails?.gstin) || (sale.customerPhone || customerDetails?.phone)) && (
+                  {((!sale.isNonGst && (sale.customerGstin || customerDetails?.gstin)) || (sale.customerPhone || customerDetails?.phone)) && (
                     <p style={{ margin: '1px 0 0 0', fontSize: '10px', color: '#4B5563' }}>
-                      {(sale.customerGstin || customerDetails?.gstin) ? `GSTIN: ${sale.customerGstin || customerDetails?.gstin}` : ''}
-                      {((sale.customerGstin || customerDetails?.gstin) && (sale.customerPhone || customerDetails?.phone)) ? ' | ' : ''}
+                      {!sale.isNonGst && (sale.customerGstin || customerDetails?.gstin) ? `GSTIN: ${sale.customerGstin || customerDetails?.gstin}` : ''}
+                      {(!sale.isNonGst && (sale.customerGstin || customerDetails?.gstin) && (sale.customerPhone || customerDetails?.phone)) ? ' | ' : ''}
                       {(sale.customerPhone || customerDetails?.phone) ? `Mob: ${sale.customerPhone || customerDetails?.phone}` : ''}
                     </p>
                   )}

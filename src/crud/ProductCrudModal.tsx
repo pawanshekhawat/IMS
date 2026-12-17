@@ -21,6 +21,7 @@ interface ProductCrudModalProps {
   onSuccess: () => void;
   productToEdit?: Product | null;
   suppliers: Supplier[];
+  defaultIsNonGst?: boolean;
 }
 
 const CATEGORIES = [
@@ -63,6 +64,7 @@ export const ProductCrudModal: React.FC<ProductCrudModalProps> = ({
   onSuccess,
   productToEdit,
   suppliers,
+  defaultIsNonGst = false,
 }) => {
   const [formData, setFormData] = useState({
     name: '',
@@ -78,6 +80,7 @@ export const ProductCrudModal: React.FC<ProductCrudModalProps> = ({
     location: '',
     supplierId: suppliers[0]?.id || '',
     imageUrl: '',
+    isNonGst: defaultIsNonGst,
   });
 
   const [imageMode, setImageMode] = useState<'upload' | 'url'>('upload');
@@ -86,10 +89,10 @@ export const ProductCrudModal: React.FC<ProductCrudModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // SKU Auto-generator function
-  const generateSku = (category: string) => {
+  const generateSku = (category: string, nonGst = false) => {
     const prefix = CATEGORY_PREFIXES[category] || 'LGT';
     const randomNum = Math.floor(100 + Math.random() * 900);
-    return `LGT-${prefix}-${randomNum}`;
+    return `${nonGst ? 'NGT' : 'LGT'}-${prefix}-${randomNum}`;
   };
 
   // Barcode Auto-generator function (12-digit Indian Retail EAN/UPC style)
@@ -114,6 +117,7 @@ export const ProductCrudModal: React.FC<ProductCrudModalProps> = ({
         location: productToEdit.location || '',
         supplierId: productToEdit.supplierId || suppliers[0]?.id || '',
         imageUrl: productToEdit.imageUrl || '',
+        isNonGst: Boolean(productToEdit.isNonGst),
       });
       // If editing product with existing data URL or web url, set appropriate mode
       if (productToEdit.imageUrl?.startsWith('data:')) {
@@ -126,7 +130,7 @@ export const ProductCrudModal: React.FC<ProductCrudModalProps> = ({
       const initialCat = CATEGORIES[0];
       setFormData({
         name: '',
-        sku: generateSku(initialCat),
+        sku: generateSku(initialCat, defaultIsNonGst),
         barcode: generateBarcode(),
         category: initialCat,
         description: '',
@@ -138,11 +142,12 @@ export const ProductCrudModal: React.FC<ProductCrudModalProps> = ({
         location: 'Aisle 1 - Shelf A',
         supplierId: suppliers[0]?.id || '',
         imageUrl: '',
+        isNonGst: defaultIsNonGst,
       });
       setImageMode('upload');
     }
     setError('');
-  }, [productToEdit, isOpen, suppliers]);
+  }, [productToEdit, isOpen, suppliers, defaultIsNonGst]);
 
   // Handle Category Change (Optionally auto-update SKU prefix if adding fresh product)
   const handleCategoryChange = (newCat: string) => {
@@ -150,7 +155,7 @@ export const ProductCrudModal: React.FC<ProductCrudModalProps> = ({
       setFormData(prev => ({
         ...prev,
         category: newCat,
-        sku: generateSku(newCat),
+        sku: generateSku(newCat, prev.isNonGst),
       }));
     } else {
       setFormData(prev => ({ ...prev, category: newCat }));
@@ -210,13 +215,14 @@ export const ProductCrudModal: React.FC<ProductCrudModalProps> = ({
       const selectedSupplier = suppliers.find(s => s.id === formData.supplierId);
       const payload = {
         ...formData,
-        sku: formData.sku.trim() || generateSku(formData.category),
+        sku: formData.sku.trim() || generateSku(formData.category, formData.isNonGst),
         barcode: formData.barcode.trim() || generateBarcode(),
         costPrice: Number(formData.costPrice),
         sellingPrice: Number(formData.sellingPrice),
         stockQuantity: Number(formData.stockQuantity),
         minStockLevel: Number(formData.minStockLevel),
         supplierName: selectedSupplier ? selectedSupplier.name : undefined,
+        isNonGst: formData.isNonGst,
       };
 
       if (productToEdit) {
@@ -266,6 +272,78 @@ export const ProductCrudModal: React.FC<ProductCrudModalProps> = ({
       )}
 
       <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+        {/* Product Tax Section Switcher */}
+        <div style={{
+          padding: '10px 14px',
+          borderRadius: 'var(--radius-lg)',
+          backgroundColor: formData.isNonGst ? '#FFFBEB' : '#ECFDF5',
+          border: `1.5px solid ${formData.isNonGst ? '#FCD34D' : '#86EFAC'}`,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '12px',
+          flexWrap: 'wrap',
+        }}>
+          <div>
+            <div style={{ fontSize: '12.5px', fontWeight: 800, color: formData.isNonGst ? '#92400E' : '#065F46' }}>
+              {formData.isNonGst ? 'Without GST Product (Non-GST Catalog)' : 'GST Product (Standard Taxable Catalog)'}
+            </div>
+            <div style={{ fontSize: '11px', color: formData.isNonGst ? '#B45309' : '#047857' }}>
+              {formData.isNonGst
+                ? 'Listed under Without GST Products & Without GST Billing (excluded from GSTR-1)'
+                : 'Listed under main Products catalog & GST Tax Invoice billing'}
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '6px' }}>
+            <button
+              type="button"
+              onClick={() =>
+                setFormData(prev => ({
+                  ...prev,
+                  isNonGst: false,
+                  sku: !productToEdit ? generateSku(prev.category, false) : prev.sku,
+                }))
+              }
+              style={{
+                padding: '5px 12px',
+                borderRadius: '9999px',
+                border: '1px solid',
+                borderColor: !formData.isNonGst ? '#064D3D' : '#CBD5E1',
+                backgroundColor: !formData.isNonGst ? '#064D3D' : '#FFFFFF',
+                color: !formData.isNonGst ? '#FFFFFF' : '#475569',
+                fontSize: '11.5px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              GST Product
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setFormData(prev => ({
+                  ...prev,
+                  isNonGst: true,
+                  sku: !productToEdit ? generateSku(prev.category, true) : prev.sku,
+                }))
+              }
+              style={{
+                padding: '5px 12px',
+                borderRadius: '9999px',
+                border: '1px solid',
+                borderColor: formData.isNonGst ? '#D97706' : '#CBD5E1',
+                backgroundColor: formData.isNonGst ? '#D97706' : '#FFFFFF',
+                color: formData.isNonGst ? '#FFFFFF' : '#475569',
+                fontSize: '11.5px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              Without GST
+            </button>
+          </div>
+        </div>
+
         {/* Basic Information */}
         <Input
           label="Product Name & Specification *"
@@ -319,7 +397,7 @@ export const ProductCrudModal: React.FC<ProductCrudModalProps> = ({
                 </label>
                 <button
                   type="button"
-                  onClick={() => setFormData({ ...formData, sku: generateSku(formData.category) })}
+                  onClick={() => setFormData({ ...formData, sku: generateSku(formData.category, formData.isNonGst) })}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
