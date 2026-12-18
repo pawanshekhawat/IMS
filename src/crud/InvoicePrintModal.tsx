@@ -77,7 +77,14 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
     .trim() || 'Garhwal Lights';
 
   const handlePrint = () => {
+    document.body.classList.add('printing-modal');
+    const cleanup = () => {
+      document.body.classList.remove('printing-modal');
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
     window.print();
+    setTimeout(cleanup, 1000);
   };
 
   const formattedDate = new Date(sale.createdAt).toLocaleDateString('en-IN', {

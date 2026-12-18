@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
 export interface ModalProps {
@@ -27,29 +28,38 @@ export const Modal: React.FC<ModalProps> = ({
       if (e.key === 'Escape' && isOpen && closeOnBackdropClick) onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    if (isOpen) {
+      document.body.classList.add('has-modal');
+    }
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      document.body.classList.remove('has-modal');
+    };
   }, [isOpen, onClose, closeOnBackdropClick]);
 
   if (!isOpen) return null;
 
-  return (
-    <div 
-      className="modal-backdrop" 
+  return createPortal(
+    <div
+      className="modal-backdrop"
       onClick={closeOnBackdropClick ? onClose : undefined}
     >
-      <div 
-        className="modal-content" 
-        style={{ maxWidth }} 
+      <div
+        className="modal-content"
+        style={{ maxWidth }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div style={{
-          padding: '20px 24px',
-          borderBottom: '1px solid var(--color-neutral-300)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-        }}>
+        <div
+          className="modal-header"
+          style={{
+            padding: '20px 24px',
+            borderBottom: '1px solid var(--color-neutral-300)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+          }}
+        >
           <div>
             <h3 style={{ fontSize: '18px', fontWeight: 700, color: 'var(--color-neutral-900)' }}>
               {title}
@@ -77,31 +87,38 @@ export const Modal: React.FC<ModalProps> = ({
         </div>
 
         {/* Body */}
-        <div style={{
-          padding: '24px',
-          overflowY: 'auto',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '16px',
-        }}>
+        <div
+          className="modal-body"
+          style={{
+            padding: '24px',
+            overflowY: 'auto',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '16px',
+          }}
+        >
           {children}
         </div>
 
         {/* Footer */}
         {footer && (
-          <div style={{
-            padding: '16px 24px',
-            borderTop: '1px solid var(--color-neutral-300)',
-            backgroundColor: 'var(--color-neutral-100)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'flex-end',
-            gap: '12px',
-          }}>
+          <div
+            className="modal-footer"
+            style={{
+              padding: '16px 24px',
+              borderTop: '1px solid var(--color-neutral-300)',
+              backgroundColor: 'var(--color-neutral-100)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'flex-end',
+              gap: '12px',
+            }}
+          >
             {footer}
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

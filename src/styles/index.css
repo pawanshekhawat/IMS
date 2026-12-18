@@ -259,6 +259,62 @@ p, label {
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
+
+  /* Hide underlying page/tables completely when printing from inside a modal (Invoice / Quotation) */
+  body.has-modal #root,
+  body.printing-modal #root,
+  body:has(.modal-backdrop) #root {
+    display: none !important;
+    visibility: hidden !important;
+    height: 0 !important;
+    max-height: 0 !important;
+    overflow: hidden !important;
+    position: absolute !important;
+    left: -99999px !important;
+  }
+
+  /* Un-fix modal overlay so bills do not repeat across pages or show backdrop shading */
+  .modal-backdrop {
+    position: static !important;
+    inset: auto !important;
+    background: #FFFFFF !important;
+    backdrop-filter: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    z-index: auto !important;
+    animation: none !important;
+  }
+  .modal-content {
+    background: #FFFFFF !important;
+    border: none !important;
+    box-shadow: none !important;
+    max-width: 100% !important;
+    width: 100% !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    border-radius: 0 !important;
+    display: block !important;
+    animation: none !important;
+  }
+  .modal-header,
+  .modal-footer {
+    display: none !important;
+  }
+  .modal-body {
+    padding: 0 !important;
+    margin: 0 !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    display: block !important;
+  }
+
   .no-print, nav, aside, header, .btn, .modal-backdrop-hidden {
     display: none !important;
   }
@@ -267,13 +323,15 @@ p, label {
   }
   .printable-area {
     display: block !important;
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: 100%;
-    margin: 0;
-    padding: 20px;
+    position: static !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
     background: #FFFFFF !important;
+  }
+  .printable-area * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 
   /* Tally-Style GST Report Print Rules */

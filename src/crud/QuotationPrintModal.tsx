@@ -75,10 +75,15 @@ export const QuotationPrintModal: React.FC<QuotationPrintModalProps> = ({
     const prevTitle = document.title;
     const safeCustomer = (quotation.customerName || 'Customer').replace(/[^a-zA-Z0-9_-]+/g, '_');
     document.title = `Quotation_${quotation.quoteNumber}_${safeCustomer}`;
-    window.print();
-    setTimeout(() => {
+    document.body.classList.add('printing-modal');
+    const cleanup = () => {
+      document.body.classList.remove('printing-modal');
       document.title = prevTitle;
-    }, 600);
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
+    window.print();
+    setTimeout(cleanup, 1000);
   };
 
   const buildShareText = () => {
