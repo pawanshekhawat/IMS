@@ -209,9 +209,19 @@ export const QuotationPrintModal: React.FC<QuotationPrintModalProps> = ({
         <Printer size={15} />
       </div>
 
-      {/* Printable A4 Quotation */}
+      {/* Printable A4 Quotation (supports multi-page printing with repeating headers & page margins) */}
       <div className="printable-area" style={{ color: '#111827', fontSize: '13px', lineHeight: '1.4' }}>
-        <div style={{
+        <table className="print-page-frame">
+          <thead>
+            <tr><td><div className="print-page-spacer" /></td></tr>
+          </thead>
+          <tfoot>
+            <tr><td><div className="print-page-spacer" /></td></tr>
+          </tfoot>
+          <tbody>
+            <tr>
+              <td>
+        <div className="print-paper-sheet" style={{
           border: '1px solid #E5E7EB',
           borderRadius: '8px',
           padding: '28px',
@@ -326,7 +336,7 @@ export const QuotationPrintModal: React.FC<QuotationPrintModalProps> = ({
           </div>
 
           {/* Itemized Estimate Table */}
-          <table style={{ width: '100%', borderCollapse: 'collapse', margin: '18px 0', textAlign: 'left' }}>
+          <table className="print-items-table" style={{ width: '100%', borderCollapse: 'collapse', margin: '18px 0', textAlign: 'left' }}>
             <thead>
               <tr style={{ backgroundColor: '#F3F4F6', borderBottom: '1.5px solid #D1D5DB' }}>
                 <th style={{ padding: '8px 10px', fontSize: '11px', fontWeight: 700, width: '32px' }}>#</th>
@@ -358,7 +368,7 @@ export const QuotationPrintModal: React.FC<QuotationPrintModalProps> = ({
           </table>
 
           {/* Summary & Totals */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '20px', marginTop: '14px' }}>
+          <div className="print-avoid-break" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '20px', marginTop: '14px' }}>
             <div style={{ flex: 1, fontSize: '11.5px', color: '#4B5563' }}>
               {quotation.notes && (
                 <div style={{
@@ -411,7 +421,7 @@ export const QuotationPrintModal: React.FC<QuotationPrintModalProps> = ({
           </div>
 
           {/* Terms & Signature */}
-          <div style={{
+          <div className="print-avoid-break" style={{
             marginTop: '34px',
             paddingTop: '14px',
             borderTop: '1px dashed #D1D5DB',
@@ -437,6 +447,10 @@ export const QuotationPrintModal: React.FC<QuotationPrintModalProps> = ({
             </div>
           </div>
         </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </Modal>
   );

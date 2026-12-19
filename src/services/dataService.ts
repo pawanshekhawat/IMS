@@ -670,14 +670,14 @@ class SupabaseDataServiceImpl implements IDataService {
       qtyByProduct.set(item.productId, (qtyByProduct.get(item.productId) || 0) + item.quantity);
     }
 
-    const appliedAdjustments: Array<{ productId: string; previousStock: number; movementId: string }> = [];
+    const appliedAdjustments: Array<{ productId: string; previousStock: number; newStock: number; movementId: string }> = [];
     const productEntries = Array.from(qtyByProduct.entries());
     const BATCH_SIZE = 5;
 
     try {
       for (let i = 0; i < productEntries.length; i += BATCH_SIZE) {
         const batch = productEntries.slice(i, i + BATCH_SIZE);
-        const results = await Promise.all(
+        const settled = await Promise.allSettled(
           batch.map(([productId, totalQty]) =>
             this.applyStockAdjustment(
               productId,
@@ -688,14 +688,21 @@ class SupabaseDataServiceImpl implements IDataService {
             )
           )
         );
-        for (const res of results) {
-          if (res) {
+        let firstRejection: unknown = null;
+        for (const outcome of settled) {
+          if (outcome.status === 'fulfilled' && outcome.value) {
             appliedAdjustments.push({
-              productId: res.productId,
-              previousStock: res.previousStock,
-              movementId: res.movementId,
+              productId: outcome.value.productId,
+              previousStock: outcome.value.previousStock,
+              newStock: outcome.value.newStock,
+              movementId: outcome.value.movementId,
             });
+          } else if (outcome.status === 'rejected' && !firstRejection) {
+            firstRejection = outcome.reason;
           }
+        }
+        if (firstRejection) {
+          throw firstRejection;
         }
       }
     } catch (stockErr) {
@@ -713,7 +720,38 @@ class SupabaseDataServiceImpl implements IDataService {
           const mvtSet = new Set(mvtIds);
           this.cache.stockMovements = this.cache.stockMovements.filter(m => !mvtSet.has(m.id));
         }
-        await supabase.from('stock_movements').delete().in('id', mvtIds);
+        const { data: deletedMvts } = await supabase
+          .from('stock_movements')
+          .delete()
+          .in('id', mvtIds)
+          .select('id');
+
+        // If RLS prevents deleting audit rows, record compensating IN reversals so the ledger stays balanced
+        if (!deletedMvts || deletedMvts.length === 0) {
+          for (const adj of appliedAdjustments) {
+            const delta = adj.previousStock - adj.newStock;
+            if (delta <= 0) continue;
+            const prod = await this.getProductById(adj.productId).catch(() => undefined);
+            if (!prod) continue;
+            const revMovement: StockMovement = {
+              id: `mvt_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+              productId: adj.productId,
+              productName: prod.name,
+              type: 'IN',
+              quantity: delta,
+              previousStock: adj.newStock,
+              newStock: adj.previousStock,
+              referenceType: 'Manual_Audit',
+              referenceId: sale.id,
+              reason: `Reverted failed invoice #${invoiceNumber}`,
+              date: new Date().toISOString(),
+            };
+            if (this.cache.stockMovements) {
+              this.cache.stockMovements = [revMovement, ...this.cache.stockMovements];
+            }
+            await supabase.from('stock_movements').insert(this.mapMovementToDb(revMovement, prod.sku));
+          }
+        }
       }
       await supabase.from('sales').delete().eq('id', sale.id);
       throw stockErr;

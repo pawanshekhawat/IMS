@@ -240,6 +240,16 @@ p, label {
   to { opacity: 1; transform: scale(1) translateY(0); }
 }
 
+/* Screen defaults for multi-page print framing (transparent in UI) */
+.print-page-frame {
+  width: 100%;
+  border-collapse: collapse;
+}
+.print-page-frame > thead,
+.print-page-frame > tfoot {
+  display: none;
+}
+
 /* Print Optimization */
 @page {
   margin: 0;
@@ -263,6 +273,52 @@ p, label {
   /* Preserve printable page margins while @page margin: 0 suppresses WebView2 URL/header footers */
   body {
     padding: 10mm !important;
+  }
+
+  /* When printing a multi-page framed bill/quotation, top & bottom margins come from repeating thead/tfoot spacers on every page */
+  body:has(.print-page-frame) {
+    padding: 0 10mm !important;
+  }
+
+  .print-page-frame {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    display: table !important;
+  }
+  .print-page-frame > thead {
+    display: table-header-group !important;
+  }
+  .print-page-frame > tfoot {
+    display: table-footer-group !important;
+  }
+  .print-page-frame > tbody {
+    display: table-row-group !important;
+  }
+  .print-page-frame > thead td,
+  .print-page-frame > tfoot td,
+  .print-page-frame > tbody > tr > td {
+    padding: 0 !important;
+    border: none !important;
+  }
+  .print-page-spacer {
+    height: 10mm !important;
+  }
+  .print-paper-sheet {
+    border: none !important;
+    border-radius: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+  }
+  .print-items-table thead {
+    display: table-header-group !important;
+  }
+  .print-items-table tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+  .print-avoid-break {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
   }
 
   /* Hide underlying page/tables completely when printing from inside a modal (Invoice / Quotation) */

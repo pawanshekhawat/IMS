@@ -21,13 +21,13 @@ export const AutoUpdateManager: React.FC = () => {
       runAutoUpdateCheck();
     }, 4000);
 
-    // Periodic check every 30 minutes
+    // Periodic check every 5 minutes
     const intervalTimer = setInterval(() => {
       const currentAuto = localStorage.getItem('auto_update_enabled') !== 'false';
       if (currentAuto && status === 'idle') {
         runAutoUpdateCheck();
       }
-    }, 1000 * 60 * 30);
+    }, 1000 * 60 * 5);
 
     return () => {
       clearTimeout(initialTimer);
