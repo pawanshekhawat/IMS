@@ -657,29 +657,71 @@ class SupabaseDataServiceImpl implements IDataService {
 
     const supabase = getRequiredSupabase();
 
-    // 1. Deduct Stock for sold items in Supabase & in-memory cache
-    for (const item of sale.items) {
-      await this.adjustStock(
-        item.productId,
-        -item.quantity,
-        'OUT',
-        `Sold on Invoice #${invoiceNumber}`
-      );
-    }
-
-    // 2. Add to in-memory cache immediately
-    if (this.cache.sales) {
-      this.cache.sales = [sale, ...this.cache.sales];
-    }
-
-    // 3. Insert Sale record into Supabase
+    // 1. Insert Sale record into Supabase FIRST so a failed insert never leaves orphaned stock deductions
     const { error } = await supabase.from('sales').insert(this.mapSaleToDb(sale));
     if (error) {
-      if (this.cache.sales) {
-        this.cache.sales = this.cache.sales.filter(s => s.id !== sale.id);
-      }
       console.error('Supabase createSale error:', error);
       throw new Error(`Failed to save invoice in cloud database: ${error.message}`);
+    }
+
+    // 2. Deduct Stock for sold items (aggregated by productId, bypassing manual single-item rate limit)
+    const qtyByProduct = new Map<string, number>();
+    for (const item of sale.items) {
+      qtyByProduct.set(item.productId, (qtyByProduct.get(item.productId) || 0) + item.quantity);
+    }
+
+    const appliedAdjustments: Array<{ productId: string; previousStock: number; movementId: string }> = [];
+    const productEntries = Array.from(qtyByProduct.entries());
+    const BATCH_SIZE = 5;
+
+    try {
+      for (let i = 0; i < productEntries.length; i += BATCH_SIZE) {
+        const batch = productEntries.slice(i, i + BATCH_SIZE);
+        const results = await Promise.all(
+          batch.map(([productId, totalQty]) =>
+            this.applyStockAdjustment(
+              productId,
+              -totalQty,
+              'OUT',
+              `Sold on Invoice #${invoiceNumber}`,
+              sale.id
+            )
+          )
+        );
+        for (const res of results) {
+          if (res) {
+            appliedAdjustments.push({
+              productId: res.productId,
+              previousStock: res.previousStock,
+              movementId: res.movementId,
+            });
+          }
+        }
+      }
+    } catch (stockErr) {
+      // Roll back any partial stock deductions and delete the pending sale row so DB stays consistent
+      for (const adj of appliedAdjustments) {
+        try {
+          await this.updateProduct(adj.productId, { stockQuantity: adj.previousStock });
+        } catch (rollbackProdErr) {
+          console.warn(`Rollback stock failed for product ${adj.productId}:`, rollbackProdErr);
+        }
+      }
+      const mvtIds = appliedAdjustments.map(a => a.movementId);
+      if (mvtIds.length > 0) {
+        if (this.cache.stockMovements) {
+          const mvtSet = new Set(mvtIds);
+          this.cache.stockMovements = this.cache.stockMovements.filter(m => !mvtSet.has(m.id));
+        }
+        await supabase.from('stock_movements').delete().in('id', mvtIds);
+      }
+      await supabase.from('sales').delete().eq('id', sale.id);
+      throw stockErr;
+    }
+
+    // 3. Add to in-memory cache after DB sale + stock updates succeed
+    if (this.cache.sales) {
+      this.cache.sales = [sale, ...this.cache.sales];
     }
 
     // 4. Update customer purchase balance if customerId provided
@@ -759,19 +801,21 @@ class SupabaseDataServiceImpl implements IDataService {
         const diff = newQty - oldQty;
         if (diff > 0) {
           // Sold more: deduct from stock
-          await this.adjustStock(
+          await this.applyStockAdjustment(
             prodId,
             -diff,
             'OUT',
-            `Invoice #${updatedSale.invoiceNumber} updated (quantity increased by ${diff})`
+            `Invoice #${updatedSale.invoiceNumber} updated (quantity increased by ${diff})`,
+            updatedSale.id
           );
         } else if (diff < 0) {
           // Sold less: restore to stock
-          await this.adjustStock(
+          await this.applyStockAdjustment(
             prodId,
             Math.abs(diff),
             'IN',
-            `Invoice #${updatedSale.invoiceNumber} updated (quantity reduced by ${Math.abs(diff)})`
+            `Invoice #${updatedSale.invoiceNumber} updated (quantity reduced by ${Math.abs(diff)})`,
+            updatedSale.id
           );
         }
       }
@@ -866,11 +910,12 @@ class SupabaseDataServiceImpl implements IDataService {
     if (restoreInventory && sale.items && sale.items.length > 0) {
       for (const item of sale.items) {
         try {
-          await this.adjustStock(
+          await this.applyStockAdjustment(
             item.productId,
             item.quantity,
             'IN',
-            `Restored from deleted invoice #${sale.invoiceNumber}`
+            `Restored from deleted invoice #${sale.invoiceNumber}`,
+            sale.id
           );
         } catch (stockErr) {
           console.warn(`Could not restore stock for product ${item.productId}:`, stockErr);
@@ -1021,11 +1066,12 @@ class SupabaseDataServiceImpl implements IDataService {
 
     // Inward stock adjustment for received items in Supabase & cache
     for (const item of existing.items) {
-      await this.adjustStock(
+      await this.applyStockAdjustment(
         item.productId,
         item.quantity,
         'IN',
-        `Received via Purchase Order #${existing.poNumber}`
+        `Received via Purchase Order #${existing.poNumber}`,
+        existing.id
       );
     }
 
@@ -1118,11 +1164,12 @@ class SupabaseDataServiceImpl implements IDataService {
     if (deductStock && po.status === 'Received' && po.items && po.items.length > 0) {
       for (const item of po.items) {
         try {
-          await this.adjustStock(
+          await this.applyStockAdjustment(
             item.productId,
             -item.quantity,
             'OUT',
-            `Reverted from deleted Purchase Order #${po.poNumber}`
+            `Reverted from deleted Purchase Order #${po.poNumber}`,
+            po.id
           );
         } catch (stockErr) {
           console.warn(`Could not adjust stock for item ${item.productId}:`, stockErr);
@@ -1272,19 +1319,29 @@ class SupabaseDataServiceImpl implements IDataService {
     reason: string
   ): Promise<void> {
     this.ensureAuthenticated();
-    // Rate limit: max 30 stock adjustments per minute
+    // Rate limit: max 30 manual stock adjustments per minute
     rateLimiter.enforceLimit('adjust_stock_limit', 30, 60 * 1000, 'perform stock adjustments');
+    await this.applyStockAdjustment(productId, quantityChange, type, reason);
+  }
 
+  private async applyStockAdjustment(
+    productId: string,
+    quantityChange: number,
+    type: 'IN' | 'OUT' | 'ADJUSTMENT' | 'DAMAGE',
+    reason: string,
+    referenceId: string = ''
+  ): Promise<{ productId: string; previousStock: number; newStock: number; movementId: string } | null> {
     const product = await this.getProductById(productId);
-    if (!product) return;
+    if (!product) return null;
 
     const previousStock = product.stockQuantity;
     const newStock = Math.max(0, previousStock + quantityChange);
 
     await this.updateProduct(productId, { stockQuantity: newStock });
 
+    const movementId = `mvt_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
     const movement: StockMovement = {
-      id: `mvt_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      id: movementId,
       productId,
       productName: product.name,
       type,
@@ -1292,7 +1349,7 @@ class SupabaseDataServiceImpl implements IDataService {
       previousStock,
       newStock,
       referenceType: type === 'IN' ? 'Purchase' : type === 'OUT' ? 'Sale' : type === 'DAMAGE' ? 'Damaged_Stock' : 'Manual_Audit',
-      referenceId: '',
+      referenceId,
       reason,
       date: new Date().toISOString(),
     };
@@ -1306,6 +1363,8 @@ class SupabaseDataServiceImpl implements IDataService {
     if (error) {
       console.warn('Could not record stock movement in cloud database:', error);
     }
+
+    return { productId, previousStock, newStock, movementId };
   }
 
   // ==========================================
