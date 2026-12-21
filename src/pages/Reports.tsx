@@ -10,6 +10,7 @@ import { Card } from '../components/ui/Card';
 import { StatCard } from '../components/ui/StatCard';
 import { dataService } from '../services/dataService';
 import type { Product, Sale, Expense } from '../types';
+import { exportTextFile } from '../utils/exportFile';
 
 export const Reports: React.FC = () => {
   const [sales, setSales] = useState<Sale[]>([]);
@@ -67,25 +68,23 @@ export const Reports: React.FC = () => {
 
   const topSellers = Object.values(productSalesCount).sort((a, b) => b.revenue - a.revenue).slice(0, 5);
 
-  const handleExportCSV = () => {
+  const handleExportCSV = async () => {
     const headers = ['Invoice No', 'Date', 'Customer', 'Items Count', 'Grand Total', 'Payment Mode'];
     const rows = sales.map(s => [
       s.invoiceNumber,
       s.createdAt.split('T')[0],
-      `"${s.customerName}"`,
+      `"${(s.customerName || '').replace(/"/g, '""')}"`,
       s.items.length,
       s.grandTotal,
       s.paymentMethod,
     ]);
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `Garhwal_Lights_Sales_Report_${new Date().toISOString().split('T')[0]}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    const csvContent = [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
+    await exportTextFile(
+      csvContent,
+      `Garhwal_Lights_Sales_Report_${new Date().toISOString().split('T')[0]}.csv`,
+      'text/csv;charset=utf-8;'
+    );
   };
 
   return (

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { CheckCircle, PackageCheck, CreditCard, Trash2 } from 'lucide-react';
+import { CheckCircle, PackageCheck, CreditCard, Trash2, Edit3 } from 'lucide-react';
 import { Header } from '../components/layout/Header';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
@@ -18,6 +18,7 @@ export const Purchases: React.FC = () => {
   const [products, setProducts] = useState<Product[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [poToEdit, setPoToEdit] = useState<Purchase | null>(null);
   const [receivingId, setReceivingId] = useState<string | null>(null);
   const [payingId, setPayingId] = useState<string | null>(null);
 
@@ -177,11 +178,23 @@ export const Purchases: React.FC = () => {
     },
     {
       header: 'Total Value',
-      width: '130px',
+      width: '150px',
       accessor: (p) => (
-        <span style={{ fontWeight: 800, color: 'var(--color-neutral-900)', fontSize: '14px', whiteSpace: 'nowrap' }}>
-          ₹{p.totalAmount.toLocaleString('en-IN')}
-        </span>
+        <div style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+          <span style={{ fontWeight: 800, color: 'var(--color-neutral-900)', fontSize: '14px' }}>
+            ₹{p.totalAmount.toLocaleString('en-IN')}
+          </span>
+          {p.taxMode === 'none' ? (
+            <div style={{ fontSize: '10.5px', color: '#64748B', fontWeight: 600 }}>Without GST</div>
+          ) : p.taxAmount && p.taxAmount > 0 ? (
+            <div style={{ fontSize: '10.5px', color: p.itcEligible !== false ? '#15803D' : '#B45309', fontWeight: 700 }}>
+              {p.itcEligible !== false ? `ITC: ₹${p.taxAmount.toLocaleString('en-IN')}` : `GST: ₹${p.taxAmount.toLocaleString('en-IN')}`} ({p.taxRate || 18}%)
+            </div>
+          ) : null}
+          {p.supplierInvoiceNo && (
+            <div style={{ fontSize: '10px', color: 'var(--color-neutral-500)' }}>Bill: {p.supplierInvoiceNo}</div>
+          )}
+        </div>
       ),
       align: 'right',
     },
@@ -277,6 +290,22 @@ export const Purchases: React.FC = () => {
 
           {isAdmin && (
             <Button
+              variant="outlined"
+              size="sm"
+              icon={<Edit3 size={13} />}
+              onClick={() => {
+                setPoToEdit(p);
+                setIsModalOpen(true);
+              }}
+              title="Edit Purchase Order & GST / ITC Details"
+              style={{ marginLeft: '6px' }}
+            >
+              Edit
+            </Button>
+          )}
+
+          {isAdmin && (
+            <Button
               variant="danger"
               size="sm"
               icon={<Trash2 size={13} />}
@@ -299,7 +328,10 @@ export const Purchases: React.FC = () => {
         title="Purchase Orders (PO)"
         subtitle="Manage restock orders, incoming shipments, and auto-inward into stock"
         quickActionLabel="Create PO"
-        onQuickAction={() => setIsModalOpen(true)}
+        onQuickAction={() => {
+          setPoToEdit(null);
+          setIsModalOpen(true);
+        }}
         onSearch={setSearchQuery}
       />
 
@@ -328,10 +360,14 @@ export const Purchases: React.FC = () => {
 
       <PurchaseCrudModal
         isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
+        onClose={() => {
+          setIsModalOpen(false);
+          setPoToEdit(null);
+        }}
         onSuccess={loadData}
         suppliers={suppliers}
         products={products}
+        purchaseToEdit={poToEdit}
       />
 
       {/* Delete Single PO with Stock Choice */}

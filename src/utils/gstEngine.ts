@@ -1,4 +1,4 @@
-import type { Customer, Product, Sale } from '../types';
+import type { Customer, Product, Purchase, Sale, Supplier } from '../types';
 
 export const INDIAN_STATE_CODES: Record<string, string> = {
   '01': 'Jammu & Kashmir',
@@ -940,5 +940,394 @@ export function buildGstr1PortalJson(report: Gstr1Report) {
       : {}),
     hsn,
     doc_issue,
+  };
+}
+
+export interface ProcessedGstPurchase {
+  purchase: Purchase;
+  effectiveDate: string;
+  invoiceDateFormatted: string;
+  supplierGstin: string;
+  isValidSupplierGstin: boolean;
+  posCode: string;
+  posName: string;
+  isInterState: boolean;
+  taxMode: 'included' | 'added' | 'none';
+  taxRate: number;
+  taxableValue: number;
+  igst: number;
+  cgst: number;
+  sgst: number;
+  totalTax: number;
+  invoiceValue: number;
+  itcEligible: boolean;
+  isLegacyAssumed: boolean;
+  issues: string[];
+}
+
+export interface Gstr3bTaxBuckets {
+  igst: number;
+  cgst: number;
+  sgst: number;
+  total: number;
+}
+
+export interface Gstr3bReport {
+  store: StoreGstProfile;
+  period: Gstr1Report['period'];
+  table3_1: {
+    outwardTaxableValue: number;
+    igst: number;
+    cgst: number;
+    sgst: number;
+    cess: number;
+    totalTaxLiability: number;
+    nilExemptSupply: number;
+  };
+  table4: {
+    eligibleItc: Gstr3bTaxBuckets;
+    ineligibleItc: Gstr3bTaxBuckets;
+    eligibleCount: number;
+    ineligibleCount: number;
+    nonGstCount: number;
+  };
+  table5: {
+    nonGstInwardValue: number;
+    unregisteredInwardValue: number;
+  };
+  table6_1: {
+    outputTax: Gstr3bTaxBuckets;
+    itcAvailable: Gstr3bTaxBuckets;
+    itcUtilized: Gstr3bTaxBuckets;
+    netCashPayable: Gstr3bTaxBuckets;
+    closingItcBalance: Gstr3bTaxBuckets;
+  };
+  processedPurchases: ProcessedGstPurchase[];
+  purchaseStats: {
+    totalPos: number;
+    receivedPos: number;
+    orderedPos: number;
+    gstPos: number;
+    nonGstPos: number;
+    issuesCount: number;
+    totalPurchaseValue: number;
+    totalTaxablePurchase: number;
+  };
+}
+
+function parsePurchaseDate(p: Purchase): Date {
+  const raw = p.supplierInvoiceDate || p.orderDate || p.receivedDate || p.createdAt;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    return new Date(`${raw}T12:00:00`);
+  }
+  return new Date(raw);
+}
+
+export function buildGstr3bReport(
+  gstr1Report: Gstr1Report,
+  purchases: Purchase[],
+  suppliers: Supplier[],
+  periodFrom: string,
+  periodTo: string,
+  receivedOnly: boolean = false
+): Gstr3bReport {
+  const store = gstr1Report.store;
+  const supplierMap = new Map<string, Supplier>();
+  suppliers.forEach(s => supplierMap.set(s.id, s));
+
+  const fromDate = new Date(`${periodFrom}T00:00:00`);
+  const toDate = new Date(`${periodTo}T23:59:59.999`);
+
+  const periodPurchases = purchases
+    .filter(p => {
+      if (p.status === 'Cancelled') return false;
+      if (receivedOnly && p.status !== 'Received') return false;
+      const d = parsePurchaseDate(p);
+      return !isNaN(d.getTime()) && d >= fromDate && d <= toDate;
+    })
+    .sort((a, b) => parsePurchaseDate(a).getTime() - parsePurchaseDate(b).getTime());
+
+  const processedPurchases: ProcessedGstPurchase[] = [];
+  let eligibleIgst = 0;
+  let eligibleCgst = 0;
+  let eligibleSgst = 0;
+  let ineligibleIgst = 0;
+  let ineligibleCgst = 0;
+  let ineligibleSgst = 0;
+  let eligibleCount = 0;
+  let ineligibleCount = 0;
+  let nonGstCount = 0;
+  let nonGstInwardValue = 0;
+  let unregisteredInwardValue = 0;
+  let receivedPos = 0;
+  let orderedPos = 0;
+  let issuesCount = 0;
+  let totalPurchaseValue = 0;
+  let totalTaxablePurchase = 0;
+
+  for (const po of periodPurchases) {
+    if (po.status === 'Received') receivedPos += 1;
+    else orderedPos += 1;
+
+    const linkedSupplier = po.supplierId ? supplierMap.get(po.supplierId) : undefined;
+    const rawGstin = (po.supplierGstin || linkedSupplier?.gstin || '').trim().toUpperCase();
+    const validSupplierGstin = isValidGstin(rawGstin);
+    const issues: string[] = [];
+
+    if (rawGstin && !validSupplierGstin) {
+      issues.push(`Invalid Supplier GSTIN ("${rawGstin}") — verify in Suppliers or Edit PO.`);
+    }
+
+    let posCode = store.homeStateCode;
+    if (validSupplierGstin) {
+      posCode = rawGstin.slice(0, 2);
+    } else if (linkedSupplier?.address) {
+      const detected = detectStateCodeFromAddress(linkedSupplier.address);
+      if (detected) posCode = detected;
+    }
+    const posName = INDIAN_STATE_CODES[posCode] || store.homeStateName;
+    const isInterState = posCode !== store.homeStateCode;
+
+    const invoiceValue = round2(po.totalAmount || 0);
+    let taxMode: 'included' | 'added' | 'none';
+    let taxRate = 0;
+    let totalTax = 0;
+    let taxableValue = invoiceValue;
+    let itcEligible = false;
+    let isLegacyAssumed = false;
+
+    if (po.taxMode !== undefined) {
+      taxMode = po.taxMode;
+      if (taxMode === 'none' || (po.taxRate ?? 0) <= 0) {
+        taxRate = 0;
+        totalTax = 0;
+        taxableValue = invoiceValue;
+        itcEligible = false;
+      } else {
+        taxRate = po.taxRate ?? 18;
+        if (po.taxAmount !== undefined) {
+          totalTax = round2(po.taxAmount);
+          taxableValue = round2(Math.max(0, invoiceValue - totalTax));
+        } else if (taxMode === 'added') {
+          const itemsSub = round2((po.items || []).reduce((s, it) => s + (it.total || 0), 0));
+          const base = itemsSub > 0 ? itemsSub : round2(invoiceValue / (1 + taxRate / 100));
+          taxableValue = base;
+          totalTax = round2(Math.max(0, invoiceValue - base));
+        } else {
+          totalTax = round2((invoiceValue * taxRate) / (100 + taxRate));
+          taxableValue = round2(Math.max(0, invoiceValue - totalTax));
+        }
+        itcEligible = po.itcEligible !== false;
+        if (itcEligible && !validSupplierGstin) {
+          issues.push('Supplier GSTIN missing — add Supplier GSTIN to claim ITC accurately on gst.gov.in.');
+        }
+      }
+    } else {
+      // Legacy Purchase Order without GST metadata
+      if (validSupplierGstin) {
+        isLegacyAssumed = true;
+        taxMode = 'included';
+        taxRate = 18;
+        totalTax = round2((invoiceValue * 18) / 118);
+        taxableValue = round2(Math.max(0, invoiceValue - totalTax));
+        itcEligible = true;
+        issues.push('Legacy PO without GST settings — assumed 18% GST included (click Edit on PO to confirm).');
+      } else {
+        taxMode = 'none';
+        taxRate = 0;
+        totalTax = 0;
+        taxableValue = invoiceValue;
+        itcEligible = false;
+      }
+    }
+
+    let igst = 0;
+    let cgst = 0;
+    let sgst = 0;
+    if (totalTax > 0) {
+      if (isInterState) {
+        igst = totalTax;
+      } else {
+        cgst = round2(totalTax / 2);
+        sgst = round2(totalTax - cgst);
+      }
+    }
+
+    const d = parsePurchaseDate(po);
+    const invoiceDateFormatted = `${String(d.getDate()).padStart(2, '0')}-${d.toLocaleString('en-US', { month: 'short' })}-${String(d.getFullYear()).slice(-2)}`;
+
+    if (issues.length > 0) issuesCount += 1;
+    totalPurchaseValue = round2(totalPurchaseValue + invoiceValue);
+
+    if (taxMode === 'none' || totalTax === 0) {
+      nonGstCount += 1;
+      nonGstInwardValue = round2(nonGstInwardValue + invoiceValue);
+      if (!validSupplierGstin) {
+        unregisteredInwardValue = round2(unregisteredInwardValue + invoiceValue);
+      }
+    } else if (itcEligible) {
+      eligibleCount += 1;
+      totalTaxablePurchase = round2(totalTaxablePurchase + taxableValue);
+      eligibleIgst = round2(eligibleIgst + igst);
+      eligibleCgst = round2(eligibleCgst + cgst);
+      eligibleSgst = round2(eligibleSgst + sgst);
+    } else {
+      ineligibleCount += 1;
+      totalTaxablePurchase = round2(totalTaxablePurchase + taxableValue);
+      ineligibleIgst = round2(ineligibleIgst + igst);
+      ineligibleCgst = round2(ineligibleCgst + cgst);
+      ineligibleSgst = round2(ineligibleSgst + sgst);
+    }
+
+    processedPurchases.push({
+      purchase: po,
+      effectiveDate: d.toISOString(),
+      invoiceDateFormatted,
+      supplierGstin: rawGstin,
+      isValidSupplierGstin: validSupplierGstin,
+      posCode,
+      posName,
+      isInterState,
+      taxMode,
+      taxRate,
+      taxableValue,
+      igst,
+      cgst,
+      sgst,
+      totalTax,
+      invoiceValue,
+      itcEligible,
+      isLegacyAssumed,
+      issues,
+    });
+  }
+
+  // Indian GST Rule 88A ITC Set-Off Order
+  const outIgst = round2(gstr1Report.gstr3bSummary.igst);
+  const outCgst = round2(gstr1Report.gstr3bSummary.cgst);
+  const outSgst = round2(gstr1Report.gstr3bSummary.sgst);
+  const outTotal = round2(outIgst + outCgst + outSgst);
+
+  let remI = outIgst;
+  let remC = outCgst;
+  let remS = outSgst;
+
+  let credI = eligibleIgst;
+  let credC = eligibleCgst;
+  let credS = eligibleSgst;
+
+  // 1. IGST credit -> IGST, then CGST, then SGST
+  const iOnI = Math.min(credI, remI);
+  credI = round2(credI - iOnI);
+  remI = round2(remI - iOnI);
+
+  const iOnC = Math.min(credI, remC);
+  credI = round2(credI - iOnC);
+  remC = round2(remC - iOnC);
+
+  const iOnS = Math.min(credI, remS);
+  credI = round2(credI - iOnS);
+  remS = round2(remS - iOnS);
+
+  // 2. CGST credit -> CGST, then remaining IGST
+  const cOnC = Math.min(credC, remC);
+  credC = round2(credC - cOnC);
+  remC = round2(remC - cOnC);
+
+  const cOnI = Math.min(credC, remI);
+  credC = round2(credC - cOnI);
+  remI = round2(remI - cOnI);
+
+  // 3. SGST credit -> SGST, then remaining IGST
+  const sOnS = Math.min(credS, remS);
+  credS = round2(credS - sOnS);
+  remS = round2(remS - sOnS);
+
+  const sOnI = Math.min(credS, remI);
+  credS = round2(credS - sOnI);
+  remI = round2(remI - sOnI);
+
+  const utilIgst = round2(iOnI + cOnI + sOnI);
+  const utilCgst = round2(iOnC + cOnC);
+  const utilSgst = round2(iOnS + sOnS);
+  const utilTotal = round2(utilIgst + utilCgst + utilSgst);
+
+  const netIgst = round2(remI);
+  const netCgst = round2(remC);
+  const netSgst = round2(remS);
+  const netTotal = round2(netIgst + netCgst + netSgst);
+
+  const eligibleTotal = round2(eligibleIgst + eligibleCgst + eligibleSgst);
+  const ineligibleTotal = round2(ineligibleIgst + ineligibleCgst + ineligibleSgst);
+  const closeTotal = round2(credI + credC + credS);
+
+  return {
+    store,
+    period: gstr1Report.period,
+    table3_1: gstr1Report.gstr3bSummary,
+    table4: {
+      eligibleItc: {
+        igst: eligibleIgst,
+        cgst: eligibleCgst,
+        sgst: eligibleSgst,
+        total: eligibleTotal,
+      },
+      ineligibleItc: {
+        igst: ineligibleIgst,
+        cgst: ineligibleCgst,
+        sgst: ineligibleSgst,
+        total: ineligibleTotal,
+      },
+      eligibleCount,
+      ineligibleCount,
+      nonGstCount,
+    },
+    table5: {
+      nonGstInwardValue,
+      unregisteredInwardValue,
+    },
+    table6_1: {
+      outputTax: {
+        igst: outIgst,
+        cgst: outCgst,
+        sgst: outSgst,
+        total: outTotal,
+      },
+      itcAvailable: {
+        igst: eligibleIgst,
+        cgst: eligibleCgst,
+        sgst: eligibleSgst,
+        total: eligibleTotal,
+      },
+      itcUtilized: {
+        igst: utilIgst,
+        cgst: utilCgst,
+        sgst: utilSgst,
+        total: utilTotal,
+      },
+      netCashPayable: {
+        igst: netIgst,
+        cgst: netCgst,
+        sgst: netSgst,
+        total: netTotal,
+      },
+      closingItcBalance: {
+        igst: credI,
+        cgst: credC,
+        sgst: credS,
+        total: closeTotal,
+      },
+    },
+    processedPurchases,
+    purchaseStats: {
+      totalPos: processedPurchases.length,
+      receivedPos,
+      orderedPos,
+      gstPos: eligibleCount + ineligibleCount,
+      nonGstPos: nonGstCount,
+      issuesCount,
+      totalPurchaseValue,
+      totalTaxablePurchase,
+    },
   };
 }

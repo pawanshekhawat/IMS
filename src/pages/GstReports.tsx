@@ -22,14 +22,16 @@ import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { Modal } from '../components/ui/Modal';
 import { dataService } from '../services/dataService';
-import type { Customer, Product, Sale } from '../types';
+import type { Customer, Product, Purchase, Sale, Supplier } from '../types';
 import { InvoicePrintModal } from '../crud/InvoicePrintModal';
+import { exportTextFile } from '../utils/exportFile';
 import {
   INDIAN_STATE_CODES,
   SORTED_STATE_ENTRIES,
   DEFAULT_CATEGORY_HSN,
   buildGstr1Report,
   buildGstr1PortalJson,
+  buildGstr3bReport,
   formatInr,
   getCategoryHsnMap,
   saveCategoryHsnMap,
@@ -40,6 +42,7 @@ import {
 
 type GstTabId =
   | 'SUMMARY'
+  | 'GSTR3B'
   | 'B2B'
   | 'B2CL'
   | 'B2CS'
@@ -75,8 +78,12 @@ export const GstReports: React.FC = () => {
   const [sales, setSales] = useState<Sale[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
+  const [purchases, setPurchases] = useState<Purchase[]>([]);
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [receivedPoOnly, setReceivedPoOnly] = useState(false);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
+  const [exportNotice, setExportNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   // Active Tally View Tab
   const [activeTab, setActiveTab] = useState<GstTabId>('SUMMARY');
@@ -117,14 +124,18 @@ export const GstReports: React.FC = () => {
   const loadData = async (forceRefresh = false) => {
     setLoading(true);
     try {
-      const [sList, cList, pList] = await Promise.all([
+      const [sList, cList, pList, poList, supList] = await Promise.all([
         dataService.getSales(forceRefresh),
         dataService.getCustomers(forceRefresh),
         dataService.getProducts(forceRefresh),
+        dataService.getPurchases(forceRefresh).catch(() => [] as Purchase[]),
+        dataService.getSuppliers(forceRefresh).catch(() => [] as Supplier[]),
       ]);
       setSales(sList);
       setCustomers(cList);
       setProducts(pList);
+      setPurchases(poList);
+      setSuppliers(supList);
     } finally {
       setLoading(false);
     }
@@ -223,28 +234,39 @@ export const GstReports: React.FC = () => {
     return buildGstr1Report(sales, customers, products, periodFrom, periodTo, periodLabel);
   }, [sales, customers, products, periodFrom, periodTo, periodLabel, hsnConfigVersion]);
 
+  const gstr3b = useMemo(() => {
+    return buildGstr3bReport(report, purchases, suppliers, periodFrom, periodTo, receivedPoOnly);
+  }, [report, purchases, suppliers, periodFrom, periodTo, receivedPoOnly]);
+
   const handleCopyText = (text: string, key: string) => {
     navigator.clipboard?.writeText(text);
     setCopiedKey(key);
     setTimeout(() => setCopiedKey(prev => (prev === key ? null : prev)), 1500);
   };
 
-  const downloadFile = (content: string, filename: string, mimeType: string) => {
-    const blob = new Blob([content], { type: mimeType });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+  const downloadFile = async (content: string, filename: string, mimeType: string) => {
+    try {
+      const res = await exportTextFile(content, filename, mimeType);
+      if (res.saved) {
+        setExportNotice({
+          type: 'success',
+          message: `Exported successfully: ${res.path || filename}`,
+        });
+        setTimeout(() => setExportNotice(null), 6000);
+      }
+    } catch (err: any) {
+      console.error('Export failed:', err);
+      setExportNotice({
+        type: 'error',
+        message: err?.message || `Failed to export ${filename}`,
+      });
+    }
   };
 
-  const handleExportPortalJson = () => {
+  const handleExportPortalJson = async () => {
     const jsonObj = buildGstr1PortalJson(report);
     const filename = `GSTR1_${report.store.gstin}_${report.period.fp}.json`;
-    downloadFile(JSON.stringify(jsonObj, null, 2), filename, 'application/json;charset=utf-8;');
+    await downloadFile(JSON.stringify(jsonObj, null, 2), filename, 'application/json;charset=utf-8;');
   };
 
   const csvCell = (val: string | number) => {
@@ -255,11 +277,127 @@ export const GstReports: React.FC = () => {
     return str;
   };
 
-  const handleExportCsv = () => {
+  const handleExportCsv = async () => {
     const lines: string[] = [];
     const pushRow = (cols: Array<string | number>) => lines.push(cols.map(csvCell).join(','));
 
-    if (activeTab === 'B2B') {
+    if (activeTab === 'GSTR3B') {
+      pushRow([`${report.store.name} - GSTR-3B RETURN SUMMARY & PURCHASE ITC (${report.period.label})`]);
+      pushRow([`GSTIN: ${report.store.gstin}`, `Home State: ${report.store.homeStateCode}-${report.store.homeStateName}`, `Period: ${periodFrom} to ${periodTo}`]);
+      pushRow([]);
+
+      pushRow(['=== TABLE 3.1 - OUTWARD SUPPLIES (SALES) ===']);
+      pushRow(['Nature of Supplies', 'Taxable Value', 'IGST', 'CGST', 'SGST', 'Total Tax']);
+      pushRow([
+        '3.1(a) Outward Taxable Supplies',
+        gstr3b.table3_1.outwardTaxableValue.toFixed(2),
+        gstr3b.table3_1.igst.toFixed(2),
+        gstr3b.table3_1.cgst.toFixed(2),
+        gstr3b.table3_1.sgst.toFixed(2),
+        gstr3b.table3_1.totalTaxLiability.toFixed(2),
+      ]);
+      pushRow([
+        '3.1(c) Nil Rated / Exempted Outward Supplies',
+        gstr3b.table3_1.nilExemptSupply.toFixed(2),
+        '0.00',
+        '0.00',
+        '0.00',
+        '0.00',
+      ]);
+      pushRow([]);
+
+      pushRow(['=== TABLE 4 - ELIGIBLE INPUT TAX CREDIT (FROM PURCHASE ORDERS) ===']);
+      pushRow(['Details', 'PO Count', 'IGST', 'CGST', 'SGST', 'Total ITC']);
+      pushRow([
+        '4(A)(5) All Other ITC (Eligible Purchase Orders)',
+        gstr3b.table4.eligibleCount,
+        gstr3b.table4.eligibleItc.igst.toFixed(2),
+        gstr3b.table4.eligibleItc.cgst.toFixed(2),
+        gstr3b.table4.eligibleItc.sgst.toFixed(2),
+        gstr3b.table4.eligibleItc.total.toFixed(2),
+      ]);
+      pushRow([
+        '4(D) Ineligible / Excluded Purchase GST',
+        gstr3b.table4.ineligibleCount,
+        gstr3b.table4.ineligibleItc.igst.toFixed(2),
+        gstr3b.table4.ineligibleItc.cgst.toFixed(2),
+        gstr3b.table4.ineligibleItc.sgst.toFixed(2),
+        gstr3b.table4.ineligibleItc.total.toFixed(2),
+      ]);
+      pushRow([
+        'Table 5 - Non-GST / Unregistered Inward Supplies',
+        gstr3b.table4.nonGstCount,
+        '0.00',
+        '0.00',
+        '0.00',
+        gstr3b.table5.nonGstInwardValue.toFixed(2),
+      ]);
+      pushRow([]);
+
+      pushRow(['=== TABLE 6.1 - PAYMENT OF TAX (NET GST PAYABLE AFTER ITC) ===']);
+      pushRow(['Head', 'Output Tax Liability', 'ITC Available', 'ITC Utilized (Rule 88A)', 'Net Cash GST Payable', 'Closing ITC Carry-Forward']);
+      pushRow([
+        'IGST',
+        gstr3b.table6_1.outputTax.igst.toFixed(2),
+        gstr3b.table6_1.itcAvailable.igst.toFixed(2),
+        gstr3b.table6_1.itcUtilized.igst.toFixed(2),
+        gstr3b.table6_1.netCashPayable.igst.toFixed(2),
+        gstr3b.table6_1.closingItcBalance.igst.toFixed(2),
+      ]);
+      pushRow([
+        'CGST',
+        gstr3b.table6_1.outputTax.cgst.toFixed(2),
+        gstr3b.table6_1.itcAvailable.cgst.toFixed(2),
+        gstr3b.table6_1.itcUtilized.cgst.toFixed(2),
+        gstr3b.table6_1.netCashPayable.cgst.toFixed(2),
+        gstr3b.table6_1.closingItcBalance.cgst.toFixed(2),
+      ]);
+      pushRow([
+        'SGST',
+        gstr3b.table6_1.outputTax.sgst.toFixed(2),
+        gstr3b.table6_1.itcAvailable.sgst.toFixed(2),
+        gstr3b.table6_1.itcUtilized.sgst.toFixed(2),
+        gstr3b.table6_1.netCashPayable.sgst.toFixed(2),
+        gstr3b.table6_1.closingItcBalance.sgst.toFixed(2),
+      ]);
+      pushRow([
+        'TOTAL',
+        gstr3b.table6_1.outputTax.total.toFixed(2),
+        gstr3b.table6_1.itcAvailable.total.toFixed(2),
+        gstr3b.table6_1.itcUtilized.total.toFixed(2),
+        gstr3b.table6_1.netCashPayable.total.toFixed(2),
+        gstr3b.table6_1.closingItcBalance.total.toFixed(2),
+      ]);
+      pushRow([]);
+
+      pushRow(['=== PURCHASE ORDERS ITC REGISTER ===']);
+      pushRow(['Date', 'PO Number', 'Supplier Bill No', 'Supplier Name', 'Supplier GSTIN', 'PO Status', 'Supply Place', 'GST Mode', 'Rate %', 'Taxable Value', 'IGST', 'CGST', 'SGST', 'Total PO Value', 'ITC Status']);
+      gstr3b.processedPurchases.forEach(p => {
+        pushRow([
+          p.invoiceDateFormatted,
+          p.purchase.poNumber,
+          p.purchase.supplierInvoiceNo || '-',
+          p.purchase.supplierName,
+          p.supplierGstin || 'Unregistered',
+          p.purchase.status,
+          `${p.posCode}-${p.posName}`,
+          p.taxMode,
+          p.taxRate,
+          p.taxableValue.toFixed(2),
+          p.igst.toFixed(2),
+          p.cgst.toFixed(2),
+          p.sgst.toFixed(2),
+          p.invoiceValue.toFixed(2),
+          p.taxMode === 'none' ? 'Without GST' : p.itcEligible ? 'Eligible ITC' : 'Ineligible',
+        ]);
+      });
+
+      await downloadFile(lines.join('\n'), `GSTR3B_${report.store.gstin}_${report.period.fp}.csv`, 'text/csv;charset=utf-8;');
+      return;
+    }
+
+    if (activeTab === 'B2B' || activeTab === 'B2CL' || activeTab === 'MISMATCH') {
+      const rows = activeTab === 'B2B' ? report.b2bInvoices : activeTab === 'B2CL' ? report.b2clInvoices : report.uncertainInvoices;
       pushRow([
         'GSTIN/UIN of Recipient',
         'Receiver Name',
@@ -276,16 +414,16 @@ export const GstReports: React.FC = () => {
         'SGST',
         'Cess',
       ]);
-      report.b2bInvoices.forEach(p => {
+      rows.forEach(p => {
         pushRow([
-          p.customerGstin,
+          p.customerGstin || 'Unregistered',
           p.sale.customerName,
           p.sale.invoiceNumber,
           p.invoiceDateFormatted,
           p.invoiceValue.toFixed(2),
           `${p.posCode}-${p.posName}`,
           'N',
-          'Regular B2B',
+          p.tableType,
           p.taxRate,
           p.taxableValue.toFixed(2),
           p.igst.toFixed(2),
@@ -294,7 +432,7 @@ export const GstReports: React.FC = () => {
           '0.00',
         ]);
       });
-      downloadFile(lines.join('\n'), `GSTR1_B2B_${report.period.fp}.csv`, 'text/csv;charset=utf-8;');
+      await downloadFile(lines.join('\n'), `GSTR1_${activeTab}_${report.period.fp}.csv`, 'text/csv;charset=utf-8;');
       return;
     }
 
@@ -325,7 +463,25 @@ export const GstReports: React.FC = () => {
           r.totalValue.toFixed(2),
         ]);
       });
-      downloadFile(lines.join('\n'), `GSTR1_B2CS_${report.period.fp}.csv`, 'text/csv;charset=utf-8;');
+      await downloadFile(lines.join('\n'), `GSTR1_B2CS_${report.period.fp}.csv`, 'text/csv;charset=utf-8;');
+      return;
+    }
+
+    if (activeTab === 'NIL') {
+      pushRow(['Description', 'Vouchers', 'Nil Rated Supplies', 'Exempted', 'Non-GST Supplies']);
+      report.nilSummary.forEach(n => {
+        pushRow([n.description, n.voucherCount, n.nilRatedAmount.toFixed(2), n.exemptedAmount.toFixed(2), n.nonGstAmount.toFixed(2)]);
+      });
+      await downloadFile(lines.join('\n'), `GSTR1_NIL_${report.period.fp}.csv`, 'text/csv;charset=utf-8;');
+      return;
+    }
+
+    if (activeTab === 'DOC') {
+      pushRow(['Nature of Document', 'Sr. No. From', 'Sr. No. To', 'Total Number', 'Cancelled', 'Net Issued']);
+      report.docSummary.forEach(d => {
+        pushRow([d.natureOfDocument, d.srNoFrom, d.srNoTo, d.totalNumber, d.cancelled, d.netIssued]);
+      });
+      await downloadFile(lines.join('\n'), `GSTR1_DOC_${report.period.fp}.csv`, 'text/csv;charset=utf-8;');
       return;
     }
 
@@ -358,11 +514,11 @@ export const GstReports: React.FC = () => {
           '0.00',
         ]);
       });
-      downloadFile(lines.join('\n'), `GSTR1_HSN_${report.period.fp}.csv`, 'text/csv;charset=utf-8;');
+      await downloadFile(lines.join('\n'), `GSTR1_HSN_${report.period.fp}.csv`, 'text/csv;charset=utf-8;');
       return;
     }
 
-    // Default / Summary / Register: Full Tally Prime GSTR-1 Complete Workbook CSV
+    // Default / Summary / Register: Full Tally Prime GSTR-1 & GSTR-3B Complete Workbook CSV
     pushRow([`${report.store.name} - GSTR-1 RETURN REPORT (${report.period.label})`]);
     pushRow([`GSTIN: ${report.store.gstin}`, `Home State: ${report.store.homeStateCode}-${report.store.homeStateName}`, `Period: ${periodFrom} to ${periodTo}`]);
     pushRow([]);
@@ -476,9 +632,67 @@ export const GstReports: React.FC = () => {
       ]);
     });
 
-    downloadFile(
+    pushRow([]);
+
+    pushRow(['=== 7. GSTR-3B SUMMARY & PURCHASE ORDER ITC ===']);
+    pushRow(['Head', 'Output Liability', 'Eligible Purchase ITC', 'ITC Utilized', 'Net Cash GST Payable', 'Closing ITC Balance']);
+    pushRow([
+      'IGST',
+      gstr3b.table6_1.outputTax.igst.toFixed(2),
+      gstr3b.table6_1.itcAvailable.igst.toFixed(2),
+      gstr3b.table6_1.itcUtilized.igst.toFixed(2),
+      gstr3b.table6_1.netCashPayable.igst.toFixed(2),
+      gstr3b.table6_1.closingItcBalance.igst.toFixed(2),
+    ]);
+    pushRow([
+      'CGST',
+      gstr3b.table6_1.outputTax.cgst.toFixed(2),
+      gstr3b.table6_1.itcAvailable.cgst.toFixed(2),
+      gstr3b.table6_1.itcUtilized.cgst.toFixed(2),
+      gstr3b.table6_1.netCashPayable.cgst.toFixed(2),
+      gstr3b.table6_1.closingItcBalance.cgst.toFixed(2),
+    ]);
+    pushRow([
+      'SGST',
+      gstr3b.table6_1.outputTax.sgst.toFixed(2),
+      gstr3b.table6_1.itcAvailable.sgst.toFixed(2),
+      gstr3b.table6_1.itcUtilized.sgst.toFixed(2),
+      gstr3b.table6_1.netCashPayable.sgst.toFixed(2),
+      gstr3b.table6_1.closingItcBalance.sgst.toFixed(2),
+    ]);
+    pushRow([
+      'TOTAL',
+      gstr3b.table6_1.outputTax.total.toFixed(2),
+      gstr3b.table6_1.itcAvailable.total.toFixed(2),
+      gstr3b.table6_1.itcUtilized.total.toFixed(2),
+      gstr3b.table6_1.netCashPayable.total.toFixed(2),
+      gstr3b.table6_1.closingItcBalance.total.toFixed(2),
+    ]);
+    pushRow([]);
+
+    pushRow(['=== 8. PURCHASE ORDERS ITC REGISTER (GSTR-3B TABLE 4) ===']);
+    pushRow(['Date', 'PO Number', 'Supplier Bill No', 'Supplier Name', 'Supplier GSTIN', 'PO Status', 'Rate %', 'Taxable Value', 'IGST', 'CGST', 'SGST', 'Total PO Value', 'ITC Status']);
+    gstr3b.processedPurchases.forEach(p => {
+      pushRow([
+        p.invoiceDateFormatted,
+        p.purchase.poNumber,
+        p.purchase.supplierInvoiceNo || '-',
+        p.purchase.supplierName,
+        p.supplierGstin || 'Unregistered',
+        p.purchase.status,
+        p.taxRate,
+        p.taxableValue.toFixed(2),
+        p.igst.toFixed(2),
+        p.cgst.toFixed(2),
+        p.sgst.toFixed(2),
+        p.invoiceValue.toFixed(2),
+        p.taxMode === 'none' ? 'Without GST' : p.itcEligible ? 'Eligible ITC' : 'Ineligible',
+      ]);
+    });
+
+    await downloadFile(
       lines.join('\n'),
-      `Tally_GSTR1_Complete_${report.period.fp}.csv`,
+      `Tally_GSTR1_3B_Complete_${report.period.fp}.csv`,
       'text/csv;charset=utf-8;'
     );
   };
@@ -742,6 +956,7 @@ export const GstReports: React.FC = () => {
 
   const tabItems: Array<{ id: GstTabId; label: string; count?: number; alert?: boolean }> = [
     { id: 'SUMMARY', label: 'GSTR-1 Summary' },
+    { id: 'GSTR3B', label: 'GSTR-3B (Purchase ITC)', count: gstr3b.purchaseStats.totalPos, alert: gstr3b.purchaseStats.issuesCount > 0 },
     { id: 'B2B', label: '4A - B2B', count: report.voucherStats.b2bCount },
     { id: 'B2CL', label: '5A - B2C Large', count: report.voucherStats.b2clCount },
     { id: 'B2CS', label: '7 - B2C Small', count: report.voucherStats.b2csCount },
@@ -767,8 +982,8 @@ export const GstReports: React.FC = () => {
   return (
     <>
       <Header
-        title="GST Reporting (GSTR-1)"
-        subtitle="Tally Prime-style outward supplies return, tax register, HSN summary & GST portal filing export"
+        title="GST Reporting (GSTR-1 & GSTR-3B)"
+        subtitle="Tally Prime-style outward return, GSTR-3B Purchase ITC set-off, HSN summary & Excel/JSON export"
         onSearch={setSearchQuery}
       />
 
@@ -776,6 +991,33 @@ export const GstReports: React.FC = () => {
         className={saleForPrint || isHsnModalOpen ? 'no-print' : 'gst-print-root'}
         style={{ padding: '20px 28px 36px', display: 'flex', flexDirection: 'column', gap: '16px' }}
       >
+        {exportNotice && (
+          <div
+            className="no-print"
+            style={{
+              padding: '10px 16px',
+              borderRadius: '10px',
+              backgroundColor: exportNotice.type === 'success' ? '#ECFDF5' : '#FEF2F2',
+              border: `1px solid ${exportNotice.type === 'success' ? '#6EE7B7' : '#FCA5A5'}`,
+              color: exportNotice.type === 'success' ? '#065F46' : '#991B1B',
+              fontSize: '12.5px',
+              fontWeight: 700,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '10px',
+            }}
+          >
+            <span>{exportNotice.message}</span>
+            <button
+              type="button"
+              onClick={() => setExportNotice(null)}
+              style={{ border: 'none', background: 'none', cursor: 'pointer', fontWeight: 800, color: 'inherit' }}
+            >
+              ✕
+            </button>
+          </div>
+        )}
         {/* 1. Tally Prime Period & Export Function Bar (Hidden on Print) */}
         <div
           className="no-print"
@@ -1406,48 +1648,90 @@ export const GstReports: React.FC = () => {
 
             {/* Bottom 2-Column Govt Portal Filing Helpers */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '18px' }}>
-              {/* Card 1: GSTR-3B Table 3.1 Output Tax Summary */}
+              {/* Card 1: GSTR-3B Live Output + Purchase ITC Net Liability Summary */}
               <Card
                 className="gst-gstr3b-card"
-                title="GSTR-3B Output Liability Summary (Table 3.1)"
-                subtitle="Exact figures for monthly/quarterly GSTR-3B outward tax filing"
-                action={<Landmark size={18} color="#064D3D" />}
+                title="GSTR-3B Output, Purchase ITC & Net Payable"
+                subtitle="Live calculation connected to Sales (Table 3.1) & Purchase Orders (Table 4)"
+                action={
+                  <button
+                    type="button"
+                    className="no-print"
+                    onClick={() => setActiveTab('GSTR3B')}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      padding: '5px 10px',
+                      borderRadius: '6px',
+                      border: '1px solid #064D3D',
+                      backgroundColor: '#ECFDF5',
+                      color: '#064D3D',
+                      fontSize: '11.5px',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Open Full GSTR-3B <ChevronRight size={14} />
+                  </button>
+                }
               >
                 <table className="gst-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12.5px' }}>
                   <thead>
                     <tr style={{ backgroundColor: '#F1F5F9', borderBottom: '1px solid #CBD5E1' }}>
-                      <th style={{ padding: '8px', textAlign: 'left', fontWeight: 700 }}>Nature of Supplies</th>
-                      <th style={{ padding: '8px', textAlign: 'right', fontWeight: 700 }}>Taxable Value</th>
+                      <th style={{ padding: '8px', textAlign: 'left', fontWeight: 700 }}>GSTR-3B Section</th>
                       <th style={{ padding: '8px', textAlign: 'right', fontWeight: 700 }}>IGST</th>
                       <th style={{ padding: '8px', textAlign: 'right', fontWeight: 700 }}>CGST</th>
                       <th style={{ padding: '8px', textAlign: 'right', fontWeight: 700 }}>SGST</th>
+                      <th style={{ padding: '8px', textAlign: 'right', fontWeight: 700 }}>Total</th>
                     </tr>
                   </thead>
                   <tbody>
                     <tr style={{ borderBottom: '1px solid #E2E8F0' }}>
-                      <td style={{ padding: '9px 8px', fontWeight: 600 }}>3.1(a) Outward Taxable Supplies</td>
-                      <td style={{ padding: '9px 8px', textAlign: 'right', fontWeight: 700 }}>₹{formatInr(report.gstr3bSummary.outwardTaxableValue)}</td>
-                      <td style={{ padding: '9px 8px', textAlign: 'right' }}>₹{formatInr(report.gstr3bSummary.igst)}</td>
-                      <td style={{ padding: '9px 8px', textAlign: 'right' }}>₹{formatInr(report.gstr3bSummary.cgst)}</td>
-                      <td style={{ padding: '9px 8px', textAlign: 'right' }}>₹{formatInr(report.gstr3bSummary.sgst)}</td>
+                      <td style={{ padding: '9px 8px', fontWeight: 600 }}>3.1(a) Output Tax (Sales)</td>
+                      <td style={{ padding: '9px 8px', textAlign: 'right' }}>₹{formatInr(gstr3b.table6_1.outputTax.igst)}</td>
+                      <td style={{ padding: '9px 8px', textAlign: 'right' }}>₹{formatInr(gstr3b.table6_1.outputTax.cgst)}</td>
+                      <td style={{ padding: '9px 8px', textAlign: 'right' }}>₹{formatInr(gstr3b.table6_1.outputTax.sgst)}</td>
+                      <td style={{ padding: '9px 8px', textAlign: 'right', fontWeight: 700 }}>₹{formatInr(gstr3b.table6_1.outputTax.total)}</td>
                     </tr>
-                    <tr style={{ borderBottom: '1px solid #E2E8F0' }}>
-                      <td style={{ padding: '9px 8px', fontWeight: 600 }}>3.1(c) Nil Rated / Exempted</td>
-                      <td style={{ padding: '9px 8px', textAlign: 'right', fontWeight: 700 }}>₹{formatInr(report.gstr3bSummary.nilExemptSupply)}</td>
-                      <td style={{ padding: '9px 8px', textAlign: 'right', color: '#94A3B8' }}>0.00</td>
-                      <td style={{ padding: '9px 8px', textAlign: 'right', color: '#94A3B8' }}>0.00</td>
-                      <td style={{ padding: '9px 8px', textAlign: 'right', color: '#94A3B8' }}>0.00</td>
+                    <tr style={{ borderBottom: '1px solid #E2E8F0', backgroundColor: '#F0FDF4' }}>
+                      <td style={{ padding: '9px 8px', fontWeight: 700, color: '#15803D' }}>
+                        4(A) Purchase ITC ({gstr3b.table4.eligibleCount} PO{gstr3b.table4.eligibleCount === 1 ? '' : 's'})
+                      </td>
+                      <td style={{ padding: '9px 8px', textAlign: 'right', color: '#15803D' }}>-₹{formatInr(gstr3b.table4.eligibleItc.igst)}</td>
+                      <td style={{ padding: '9px 8px', textAlign: 'right', color: '#15803D' }}>-₹{formatInr(gstr3b.table4.eligibleItc.cgst)}</td>
+                      <td style={{ padding: '9px 8px', textAlign: 'right', color: '#15803D' }}>-₹{formatInr(gstr3b.table4.eligibleItc.sgst)}</td>
+                      <td style={{ padding: '9px 8px', textAlign: 'right', fontWeight: 800, color: '#15803D' }}>-₹{formatInr(gstr3b.table4.eligibleItc.total)}</td>
                     </tr>
                   </tbody>
                   <tfoot>
                     <tr style={{ backgroundColor: '#ECFDF5' }}>
-                      <td style={{ padding: '10px 8px', fontWeight: 800, color: '#064D3D' }} colSpan={4}>
-                        Total Output GST Tax Liability (GSTR-3B)
+                      <td style={{ padding: '10px 8px', fontWeight: 800, color: '#064D3D' }}>
+                        6.1 Net Cash GST Payable
+                      </td>
+                      <td style={{ padding: '10px 8px', textAlign: 'right', fontWeight: 800, color: '#064D3D' }}>
+                        ₹{formatInr(gstr3b.table6_1.netCashPayable.igst)}
+                      </td>
+                      <td style={{ padding: '10px 8px', textAlign: 'right', fontWeight: 800, color: '#064D3D' }}>
+                        ₹{formatInr(gstr3b.table6_1.netCashPayable.cgst)}
+                      </td>
+                      <td style={{ padding: '10px 8px', textAlign: 'right', fontWeight: 800, color: '#064D3D' }}>
+                        ₹{formatInr(gstr3b.table6_1.netCashPayable.sgst)}
                       </td>
                       <td style={{ padding: '10px 8px', textAlign: 'right', fontWeight: 900, color: '#064D3D', fontSize: '14px' }}>
-                        ₹{formatInr(report.gstr3bSummary.totalTaxLiability)}
+                        ₹{formatInr(gstr3b.table6_1.netCashPayable.total)}
                       </td>
                     </tr>
+                    {gstr3b.table6_1.closingItcBalance.total > 0 && (
+                      <tr style={{ backgroundColor: '#EFF6FF' }}>
+                        <td colSpan={4} style={{ padding: '7px 8px', fontWeight: 700, color: '#1D4ED8', fontSize: '12px' }}>
+                          Closing ITC Credit Carried Forward
+                        </td>
+                        <td style={{ padding: '7px 8px', textAlign: 'right', fontWeight: 800, color: '#1D4ED8', fontSize: '12.5px' }}>
+                          ₹{formatInr(gstr3b.table6_1.closingItcBalance.total)}
+                        </td>
+                      </tr>
+                    )}
                   </tfoot>
                 </table>
               </Card>
@@ -1477,6 +1761,303 @@ export const GstReports: React.FC = () => {
             </div>
           </div>
         )}
+
+        {/* ============================================================ */}
+        {/* VIEW 1B: GSTR-3B RETURN & PURCHASE ORDER ITC                 */}
+        {/* ============================================================ */}
+        {activeTab === 'GSTR3B' && (() => {
+          const poSearch = searchQuery.trim().toLowerCase();
+          const filteredPos = poSearch
+            ? gstr3b.processedPurchases.filter(
+                p =>
+                  p.purchase.poNumber.toLowerCase().includes(poSearch) ||
+                  p.purchase.supplierName.toLowerCase().includes(poSearch) ||
+                  (p.purchase.supplierInvoiceNo || '').toLowerCase().includes(poSearch) ||
+                  p.supplierGstin.toLowerCase().includes(poSearch)
+              )
+            : gstr3b.processedPurchases;
+
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+              {/* Top Filter & Status Strip */}
+              <div
+                className="no-print"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: '10px',
+                  padding: '10px 14px',
+                  borderRadius: '10px',
+                  backgroundColor: '#ECFDF5',
+                  border: '1px solid #A7F3D0',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', color: '#064D3D', fontWeight: 700 }}>
+                  <Landmark size={16} />
+                  <span>
+                    GSTR-3B auto-syncs Output GST from Sales with Input Tax Credit (ITC) from Admin Purchase Orders.
+                  </span>
+                </div>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: '#064D3D', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={receivedPoOnly}
+                    onChange={(e) => setReceivedPoOnly(e.target.checked)}
+                  />
+                  Include Stock-Received POs Only
+                </label>
+              </div>
+
+              {/* 4 KPI Summary Cards */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '12px' }}>
+                <div style={{ backgroundColor: '#FFFFFF', border: '1px solid #CBD5E1', borderLeft: '4px solid #0F172A', borderRadius: '8px', padding: '12px 14px' }}>
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748B', textTransform: 'uppercase' }}>3.1 Output GST Liability</div>
+                  <div style={{ fontSize: '20px', fontWeight: 800, color: '#0F172A', marginTop: '3px' }}>₹{formatInr(gstr3b.table6_1.outputTax.total)}</div>
+                  <div style={{ fontSize: '11px', color: '#64748B', marginTop: '2px' }}>
+                    Taxable Sales: ₹{formatInr(gstr3b.table3_1.outwardTaxableValue)}
+                  </div>
+                </div>
+                <div style={{ backgroundColor: '#FFFFFF', border: '1px solid #CBD5E1', borderLeft: '4px solid #15803D', borderRadius: '8px', padding: '12px 14px' }}>
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748B', textTransform: 'uppercase' }}>4(A) Eligible Purchase ITC</div>
+                  <div style={{ fontSize: '20px', fontWeight: 800, color: '#15803D', marginTop: '3px' }}>₹{formatInr(gstr3b.table4.eligibleItc.total)}</div>
+                  <div style={{ fontSize: '11px', color: '#64748B', marginTop: '2px' }}>
+                    From {gstr3b.table4.eligibleCount} Purchase Order{gstr3b.table4.eligibleCount === 1 ? '' : 's'}
+                  </div>
+                </div>
+                <div style={{ backgroundColor: '#FFFFFF', border: '1px solid #CBD5E1', borderLeft: '4px solid #064D3D', borderRadius: '8px', padding: '12px 14px' }}>
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748B', textTransform: 'uppercase' }}>6.1 Net Cash GST Payable</div>
+                  <div style={{ fontSize: '20px', fontWeight: 900, color: '#064D3D', marginTop: '3px' }}>₹{formatInr(gstr3b.table6_1.netCashPayable.total)}</div>
+                  <div style={{ fontSize: '11px', color: '#64748B', marginTop: '2px' }}>
+                    After Rule 88A ITC set-off
+                  </div>
+                </div>
+                <div style={{ backgroundColor: '#FFFFFF', border: '1px solid #CBD5E1', borderLeft: '4px solid #0369A1', borderRadius: '8px', padding: '12px 14px' }}>
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748B', textTransform: 'uppercase' }}>Closing ITC Carry-Forward</div>
+                  <div style={{ fontSize: '20px', fontWeight: 800, color: '#0369A1', marginTop: '3px' }}>₹{formatInr(gstr3b.table6_1.closingItcBalance.total)}</div>
+                  <div style={{ fontSize: '11px', color: '#64748B', marginTop: '2px' }}>
+                    Available credit for next period
+                  </div>
+                </div>
+              </div>
+
+              {/* Tables 3.1 & 4 Side-by-Side */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: '16px' }}>
+                <div className="gst-table-wrap" style={{ border: '1px solid #CBD5E1', borderRadius: '10px', overflowX: 'auto', backgroundColor: '#FFFFFF' }}>
+                  <div style={{ padding: '10px 14px', backgroundColor: '#F1F5F9', borderBottom: '1px solid #CBD5E1', fontWeight: 800, fontSize: '13px' }}>
+                    Table 3.1 — Outward Supplies (Sales)
+                  </div>
+                  <table className="gst-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
+                    <thead>
+                      <tr>
+                        <th style={{ ...tallyThStyle, textAlign: 'left' }}>Nature of Supplies</th>
+                        <th style={{ ...tallyThStyle, textAlign: 'right' }}>Taxable</th>
+                        <th style={{ ...tallyThStyle, textAlign: 'right' }}>IGST</th>
+                        <th style={{ ...tallyThStyle, textAlign: 'right' }}>CGST</th>
+                        <th style={{ ...tallyThStyle, textAlign: 'right', borderRight: 'none' }}>SGST</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td style={{ ...tallyTdStyle, fontWeight: 600 }}>3.1(a) Outward Taxable Supplies</td>
+                        <td style={{ ...tallyTdStyle, textAlign: 'right', fontWeight: 700 }}>{formatInr(gstr3b.table3_1.outwardTaxableValue)}</td>
+                        <td style={{ ...tallyTdStyle, textAlign: 'right' }}>{formatInr(gstr3b.table3_1.igst)}</td>
+                        <td style={{ ...tallyTdStyle, textAlign: 'right' }}>{formatInr(gstr3b.table3_1.cgst)}</td>
+                        <td style={{ ...tallyTdStyle, textAlign: 'right', borderRight: 'none' }}>{formatInr(gstr3b.table3_1.sgst)}</td>
+                      </tr>
+                      <tr>
+                        <td style={{ ...tallyTdStyle, fontWeight: 600 }}>3.1(c) Nil Rated / Exempted</td>
+                        <td style={{ ...tallyTdStyle, textAlign: 'right', fontWeight: 700 }}>{formatInr(gstr3b.table3_1.nilExemptSupply)}</td>
+                        <td style={{ ...tallyTdStyle, textAlign: 'right', color: '#94A3B8' }}>0.00</td>
+                        <td style={{ ...tallyTdStyle, textAlign: 'right', color: '#94A3B8' }}>0.00</td>
+                        <td style={{ ...tallyTdStyle, textAlign: 'right', color: '#94A3B8', borderRight: 'none' }}>0.00</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="gst-table-wrap" style={{ border: '1px solid #CBD5E1', borderRadius: '10px', overflowX: 'auto', backgroundColor: '#FFFFFF' }}>
+                  <div style={{ padding: '10px 14px', backgroundColor: '#F1F5F9', borderBottom: '1px solid #CBD5E1', fontWeight: 800, fontSize: '13px' }}>
+                    Table 4 &amp; 5 — Eligible ITC &amp; Inward Supplies (Purchase Orders)
+                  </div>
+                  <table className="gst-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
+                    <thead>
+                      <tr>
+                        <th style={{ ...tallyThStyle, textAlign: 'left' }}>Particulars</th>
+                        <th style={{ ...tallyThStyle, textAlign: 'right' }}>IGST</th>
+                        <th style={{ ...tallyThStyle, textAlign: 'right' }}>CGST</th>
+                        <th style={{ ...tallyThStyle, textAlign: 'right' }}>SGST</th>
+                        <th style={{ ...tallyThStyle, textAlign: 'right', borderRight: 'none' }}>Total</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td style={{ ...tallyTdStyle, fontWeight: 700, color: '#15803D' }}>4(A)(5) All Other ITC ({gstr3b.table4.eligibleCount} POs)</td>
+                        <td style={{ ...tallyTdStyle, textAlign: 'right' }}>{formatInr(gstr3b.table4.eligibleItc.igst)}</td>
+                        <td style={{ ...tallyTdStyle, textAlign: 'right' }}>{formatInr(gstr3b.table4.eligibleItc.cgst)}</td>
+                        <td style={{ ...tallyTdStyle, textAlign: 'right' }}>{formatInr(gstr3b.table4.eligibleItc.sgst)}</td>
+                        <td style={{ ...tallyTdStyle, textAlign: 'right', fontWeight: 800, color: '#15803D', borderRight: 'none' }}>{formatInr(gstr3b.table4.eligibleItc.total)}</td>
+                      </tr>
+                      <tr>
+                        <td style={{ ...tallyTdStyle, fontWeight: 600, color: '#B45309' }}>4(D) Ineligible ITC ({gstr3b.table4.ineligibleCount} POs)</td>
+                        <td style={{ ...tallyTdStyle, textAlign: 'right' }}>{formatInr(gstr3b.table4.ineligibleItc.igst)}</td>
+                        <td style={{ ...tallyTdStyle, textAlign: 'right' }}>{formatInr(gstr3b.table4.ineligibleItc.cgst)}</td>
+                        <td style={{ ...tallyTdStyle, textAlign: 'right' }}>{formatInr(gstr3b.table4.ineligibleItc.sgst)}</td>
+                        <td style={{ ...tallyTdStyle, textAlign: 'right', borderRight: 'none' }}>{formatInr(gstr3b.table4.ineligibleItc.total)}</td>
+                      </tr>
+                      <tr>
+                        <td style={{ ...tallyTdStyle, fontWeight: 600, color: '#64748B' }}>Table 5 Non-GST Inward ({gstr3b.table4.nonGstCount} POs)</td>
+                        <td style={{ ...tallyTdStyle, textAlign: 'right', color: '#94A3B8' }}>0.00</td>
+                        <td style={{ ...tallyTdStyle, textAlign: 'right', color: '#94A3B8' }}>0.00</td>
+                        <td style={{ ...tallyTdStyle, textAlign: 'right', color: '#94A3B8' }}>0.00</td>
+                        <td style={{ ...tallyTdStyle, textAlign: 'right', fontWeight: 700, borderRight: 'none' }}>{formatInr(gstr3b.table5.nonGstInwardValue)}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Table 6.1 Tax Payment & ITC Set-off Matrix */}
+              <div className="gst-table-wrap" style={{ border: '1.5px solid #064D3D', borderRadius: '10px', overflowX: 'auto', backgroundColor: '#FFFFFF' }}>
+                <div style={{ padding: '11px 16px', backgroundColor: '#ECFDF5', borderBottom: '1px solid #A7F3D0', fontWeight: 800, fontSize: '13.5px', color: '#064D3D' }}>
+                  Table 6.1 — Payment of Tax &amp; ITC Set-Off (Rule 88A)
+                </div>
+                <table className="gst-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
+                  <thead>
+                    <tr>
+                      <th style={{ ...tallyThStyle, textAlign: 'left' }}>Tax Head</th>
+                      <th style={{ ...tallyThStyle, textAlign: 'right' }}>Output Tax Payable</th>
+                      <th style={{ ...tallyThStyle, textAlign: 'right' }}>Purchase ITC Available</th>
+                      <th style={{ ...tallyThStyle, textAlign: 'right' }}>Paid Through ITC</th>
+                      <th style={{ ...tallyThStyle, textAlign: 'right' }}>Net Tax Payable in Cash</th>
+                      <th style={{ ...tallyThStyle, textAlign: 'right', borderRight: 'none' }}>Closing ITC Balance</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {([
+                      { label: 'IGST', k: 'igst' as const },
+                      { label: 'CGST', k: 'cgst' as const },
+                      { label: 'SGST', k: 'sgst' as const },
+                    ]).map((row, idx) => (
+                      <tr key={row.k} style={{ backgroundColor: idx % 2 === 0 ? '#FFFFFF' : '#F8FAFC' }}>
+                        <td style={{ ...tallyTdStyle, fontWeight: 800, color: '#0F172A' }}>{row.label}</td>
+                        <td style={{ ...tallyTdStyle, textAlign: 'right', fontWeight: 600 }}>₹{formatInr(gstr3b.table6_1.outputTax[row.k])}</td>
+                        <td style={{ ...tallyTdStyle, textAlign: 'right', color: '#15803D', fontWeight: 600 }}>₹{formatInr(gstr3b.table6_1.itcAvailable[row.k])}</td>
+                        <td style={{ ...tallyTdStyle, textAlign: 'right', color: '#15803D', fontWeight: 700 }}>₹{formatInr(gstr3b.table6_1.itcUtilized[row.k])}</td>
+                        <td style={{ ...tallyTdStyle, textAlign: 'right', color: '#064D3D', fontWeight: 800 }}>₹{formatInr(gstr3b.table6_1.netCashPayable[row.k])}</td>
+                        <td style={{ ...tallyTdStyle, textAlign: 'right', color: '#0369A1', fontWeight: 700, borderRight: 'none' }}>₹{formatInr(gstr3b.table6_1.closingItcBalance[row.k])}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <td style={tallyTotalTdStyle}>TOTAL</td>
+                      <td style={{ ...tallyTotalTdStyle, textAlign: 'right' }}>₹{formatInr(gstr3b.table6_1.outputTax.total)}</td>
+                      <td style={{ ...tallyTotalTdStyle, textAlign: 'right' }}>₹{formatInr(gstr3b.table6_1.itcAvailable.total)}</td>
+                      <td style={{ ...tallyTotalTdStyle, textAlign: 'right' }}>₹{formatInr(gstr3b.table6_1.itcUtilized.total)}</td>
+                      <td style={{ ...tallyTotalTdStyle, textAlign: 'right', color: '#BEF264' }}>₹{formatInr(gstr3b.table6_1.netCashPayable.total)}</td>
+                      <td style={{ ...tallyTotalTdStyle, textAlign: 'right' }}>₹{formatInr(gstr3b.table6_1.closingItcBalance.total)}</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+
+              {/* Purchase Orders ITC Register */}
+              <div className="gst-table-wrap" style={{ border: '1px solid #CBD5E1', borderRadius: '10px', overflowX: 'auto', backgroundColor: '#FFFFFF' }}>
+                <div style={{ padding: '11px 16px', backgroundColor: '#F1F5F9', borderBottom: '1px solid #CBD5E1', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                  <div>
+                    <div style={{ fontSize: '14px', fontWeight: 800, color: '#0F172A' }}>
+                      Purchase Orders ITC Register ({filteredPos.length})
+                    </div>
+                    <div style={{ fontSize: '11.5px', color: '#475569' }}>
+                      Any Purchase Order created or updated by Admin in Purchases automatically updates this GSTR-3B ledger
+                    </div>
+                  </div>
+                  <Badge variant="primary">Total PO Value: ₹{formatInr(gstr3b.purchaseStats.totalPurchaseValue)}</Badge>
+                </div>
+                <table className="gst-table" style={{ width: '100%', minWidth: '960px', borderCollapse: 'collapse' }}>
+                  <thead>
+                    <tr>
+                      <th style={{ ...tallyThStyle, textAlign: 'left' }}>Date</th>
+                      <th style={{ ...tallyThStyle, textAlign: 'left' }}>PO / Bill No.</th>
+                      <th style={{ ...tallyThStyle, textAlign: 'left' }}>Supplier</th>
+                      <th style={{ ...tallyThStyle, textAlign: 'left' }}>Supplier GSTIN</th>
+                      <th style={{ ...tallyThStyle, textAlign: 'center' }}>Status</th>
+                      <th style={{ ...tallyThStyle, textAlign: 'center' }}>Rate</th>
+                      <th style={{ ...tallyThStyle, textAlign: 'right' }}>Taxable Value</th>
+                      <th style={{ ...tallyThStyle, textAlign: 'right' }}>IGST</th>
+                      <th style={{ ...tallyThStyle, textAlign: 'right' }}>CGST</th>
+                      <th style={{ ...tallyThStyle, textAlign: 'right' }}>SGST</th>
+                      <th style={{ ...tallyThStyle, textAlign: 'right' }}>Total PO</th>
+                      <th style={{ ...tallyThStyle, textAlign: 'center', borderRight: 'none' }}>ITC</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredPos.length === 0 ? (
+                      <tr>
+                        <td colSpan={12} style={{ padding: '32px', textAlign: 'center', color: '#64748B', fontSize: '13px' }}>
+                          No purchase orders found in {report.period.label}. Create a Purchase Order in Purchases to update GSTR-3B ITC.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredPos.map((p, idx) => (
+                        <React.Fragment key={p.purchase.id}>
+                          <tr style={{ backgroundColor: idx % 2 === 0 ? '#FFFFFF' : '#F8FAFC' }}>
+                            <td style={{ ...tallyTdStyle, whiteSpace: 'nowrap', color: '#475569' }}>{p.invoiceDateFormatted}</td>
+                            <td style={{ ...tallyTdStyle, whiteSpace: 'nowrap' }}>
+                              <div style={{ fontWeight: 700, color: '#064D3D' }}>{p.purchase.poNumber}</div>
+                              {p.purchase.supplierInvoiceNo && (
+                                <div style={{ fontSize: '10.5px', color: '#64748B' }}>Bill: {p.purchase.supplierInvoiceNo}</div>
+                              )}
+                            </td>
+                            <td style={{ ...tallyTdStyle, fontWeight: 600 }}>
+                              <div>{p.purchase.supplierName}</div>
+                              <div style={{ fontSize: '10.5px', color: '#64748B' }}>{p.posCode}-{p.posName}</div>
+                            </td>
+                            <td style={{ ...tallyTdStyle, fontFamily: 'monospace', fontSize: '11.5px' }}>
+                              {p.supplierGstin ? (
+                                <span style={{ color: p.isValidSupplierGstin ? '#065F46' : '#B91C1C', fontWeight: 700 }}>{p.supplierGstin}</span>
+                              ) : (
+                                <span style={{ color: '#94A3B8' }}>Not Provided</span>
+                              )}
+                            </td>
+                            <td style={{ ...tallyTdStyle, textAlign: 'center' }}>
+                              <Badge variant={p.purchase.status === 'Received' ? 'success' : 'warning'} size="sm">
+                                {p.purchase.status}
+                              </Badge>
+                            </td>
+                            <td style={{ ...tallyTdStyle, textAlign: 'center', fontWeight: 700 }}>{p.taxRate}%</td>
+                            <td style={{ ...tallyTdStyle, textAlign: 'right', fontWeight: 600 }}>{formatInr(p.taxableValue)}</td>
+                            <td style={{ ...tallyTdStyle, textAlign: 'right' }}>{formatInr(p.igst)}</td>
+                            <td style={{ ...tallyTdStyle, textAlign: 'right' }}>{formatInr(p.cgst)}</td>
+                            <td style={{ ...tallyTdStyle, textAlign: 'right' }}>{formatInr(p.sgst)}</td>
+                            <td style={{ ...tallyTdStyle, textAlign: 'right', fontWeight: 800 }}>{formatInr(p.invoiceValue)}</td>
+                            <td style={{ ...tallyTdStyle, textAlign: 'center', borderRight: 'none' }}>
+                              <Badge
+                                variant={p.taxMode === 'none' ? 'secondary' : p.itcEligible ? 'success' : 'warning'}
+                                size="sm"
+                              >
+                                {p.taxMode === 'none' ? 'No GST' : p.itcEligible ? 'Eligible' : 'Ineligible'}
+                              </Badge>
+                            </td>
+                          </tr>
+                          {p.issues.length > 0 && (
+                            <tr style={{ backgroundColor: '#FFFBEB' }}>
+                              <td colSpan={12} style={{ padding: '5px 12px', fontSize: '11px', color: '#92400E', borderBottom: '1px solid #FDE68A' }}>
+                                <strong>Note:</strong> {p.issues.join(' | ')}
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* ============================================================ */}
         {/* VIEW 2: 4A B2B INVOICES                                      */}

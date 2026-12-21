@@ -104,7 +104,15 @@ export interface Purchase {
   poNumber: string;
   supplierId: string;
   supplierName: string;
+  supplierGstin?: string;
+  supplierInvoiceNo?: string;
+  supplierInvoiceDate?: string;
   items: PurchaseItem[];
+  subtotal?: number;
+  taxMode?: 'included' | 'added' | 'none';
+  taxRate?: number;
+  taxAmount?: number;
+  itcEligible?: boolean;
   totalAmount: number;
   status: PurchaseStatus;
   paymentStatus: PaymentStatus;

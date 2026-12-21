@@ -54,6 +54,7 @@ export interface IDataService {
   // Purchases
   getPurchases(forceRefresh?: boolean): Promise<Purchase[]>;
   createPurchase(purchaseData: Omit<Purchase, 'id' | 'createdAt' | 'poNumber' | 'status'>): Promise<Purchase>;
+  updatePurchase(id: string, updates: Partial<Purchase>): Promise<Purchase>;
   receivePurchase(id: string): Promise<Purchase>;
   updatePurchasePaymentStatus(id: string, paymentStatus: 'Paid' | 'Pending' | 'Partial'): Promise<Purchase>;
   deletePurchase(id: string, deductStock?: boolean): Promise<void>;
@@ -1081,6 +1082,82 @@ class SupabaseDataServiceImpl implements IDataService {
     return purchase;
   }
 
+  async updatePurchase(id: string, updates: Partial<Purchase>): Promise<Purchase> {
+    this.ensureAdminRole('update supplier purchase orders');
+    rateLimiter.enforceLimit('update_purchase_limit', 30, 60 * 1000, 'update purchase orders');
+
+    const supabase = getRequiredSupabase();
+    const existing = this.cache.purchases?.find(p => p.id === id) || await (async () => {
+      const { data: row, error: getErr } = await supabase
+        .from('purchases')
+        .select('*')
+        .eq('id', id)
+        .maybeSingle();
+      if (getErr || !row) return null;
+      return this.mapPurchaseFromDb(row);
+    })();
+
+    if (!existing) {
+      throw new Error(`Purchase order with ID ${id} not found in cloud database.`);
+    }
+
+    const updated: Purchase = {
+      ...existing,
+      ...updates,
+      id: existing.id,
+      poNumber: updates.poNumber || existing.poNumber,
+    };
+
+    // If PO was already received and item quantities changed, keep inventory synced
+    if (existing.status === 'Received' && updates.items) {
+      const oldMap = new Map<string, number>();
+      (existing.items || []).forEach(i => oldMap.set(i.productId, (oldMap.get(i.productId) || 0) + i.quantity));
+      const newMap = new Map<string, number>();
+      (updated.items || []).forEach(i => newMap.set(i.productId, (newMap.get(i.productId) || 0) + i.quantity));
+
+      const allIds = new Set([...oldMap.keys(), ...newMap.keys()]);
+      for (const pid of allIds) {
+        const diff = (newMap.get(pid) || 0) - (oldMap.get(pid) || 0);
+        if (diff > 0) {
+          await this.applyStockAdjustment(
+            pid,
+            diff,
+            'IN',
+            `PO #${updated.poNumber} updated (qty increased by ${diff})`,
+            updated.id
+          );
+        } else if (diff < 0) {
+          await this.applyStockAdjustment(
+            pid,
+            diff,
+            'OUT',
+            `PO #${updated.poNumber} updated (qty reduced by ${Math.abs(diff)})`,
+            updated.id
+          );
+        }
+      }
+    }
+
+    if (this.cache.purchases) {
+      this.cache.purchases = this.cache.purchases.map(p => p.id === id ? updated : p);
+    }
+
+    const { error } = await supabase
+      .from('purchases')
+      .update(this.mapPurchaseToDb(updated))
+      .eq('id', id);
+
+    if (error) {
+      if (this.cache.purchases) {
+        this.cache.purchases = this.cache.purchases.map(p => p.id === id ? existing : p);
+      }
+      console.error('Supabase updatePurchase error:', error);
+      throw new Error(`Failed to update purchase order in cloud database: ${error.message}`);
+    }
+
+    return updated;
+  }
+
   async receivePurchase(id: string): Promise<Purchase> {
     this.ensureAdminRole('receive inward purchase orders');
     rateLimiter.checkMinInterval(`receive_purchase_${id}`, 2000, 'inward stock receipt');
@@ -1798,23 +1875,79 @@ class SupabaseDataServiceImpl implements IDataService {
   }
 
   private mapPurchaseFromDb(row: any): Purchase {
+    const rawNotes = row.notes || '';
+    let cleanNotes = rawNotes;
+    let supplierGstin: string | undefined;
+    let supplierInvoiceNo: string | undefined;
+    let supplierInvoiceDate: string | undefined;
+    let subtotal: number | undefined;
+    let taxMode: 'included' | 'added' | 'none' | undefined;
+    let taxRate: number | undefined;
+    let taxAmount: number | undefined;
+    let itcEligible: boolean | undefined;
+    let orderDate: string | undefined;
+
+    const metaMatch = rawNotes.match(/<!--GST_META:(.*?)-->/s);
+    if (metaMatch && metaMatch[1]) {
+      try {
+        const meta = JSON.parse(metaMatch[1]);
+        if (meta.supplierGstin) supplierGstin = meta.supplierGstin;
+        if (meta.supplierInvoiceNo) supplierInvoiceNo = meta.supplierInvoiceNo;
+        if (meta.supplierInvoiceDate) supplierInvoiceDate = meta.supplierInvoiceDate;
+        if (meta.subtotal !== undefined) subtotal = Number(meta.subtotal);
+        if (meta.taxMode) taxMode = meta.taxMode;
+        if (meta.taxRate !== undefined) taxRate = Number(meta.taxRate);
+        if (meta.taxAmount !== undefined) taxAmount = Number(meta.taxAmount);
+        if (meta.itcEligible !== undefined) itcEligible = Boolean(meta.itcEligible);
+        if (meta.orderDate) orderDate = meta.orderDate;
+      } catch {
+        // ignore invalid metadata
+      }
+      cleanNotes = rawNotes.replace(/\n?<!--GST_META:.*?-->/s, '').trim();
+    }
+
     return {
       id: row.id,
       poNumber: row.po_number,
       supplierId: row.supplier_id,
       supplierName: row.supplier_name,
+      supplierGstin,
+      supplierInvoiceNo,
+      supplierInvoiceDate,
       items: Array.isArray(row.items) ? row.items : [],
+      subtotal,
+      taxMode,
+      taxRate,
+      taxAmount,
+      itcEligible,
       totalAmount: Number(row.total_amount || 0),
-      status: row.status === 'RECEIVED' ? 'Received' : 'Ordered',
+      status: row.status === 'RECEIVED' ? 'Received' : row.status === 'CANCELLED' ? 'Cancelled' : 'Ordered',
       paymentStatus: row.payment_status || 'Pending',
-      orderDate: row.created_at,
+      orderDate: orderDate || row.created_at,
       receivedDate: row.received_at,
-      notes: row.notes,
+      notes: cleanNotes,
       createdAt: row.created_at || new Date().toISOString(),
     };
   }
 
   private mapPurchaseToDb(p: Purchase): any {
+    let finalNotes = p.notes || '';
+    const gstMeta: Record<string, unknown> = {};
+    if (p.supplierGstin) gstMeta.supplierGstin = p.supplierGstin;
+    if (p.supplierInvoiceNo) gstMeta.supplierInvoiceNo = p.supplierInvoiceNo;
+    if (p.supplierInvoiceDate) gstMeta.supplierInvoiceDate = p.supplierInvoiceDate;
+    if (p.subtotal !== undefined) gstMeta.subtotal = p.subtotal;
+    if (p.taxMode) gstMeta.taxMode = p.taxMode;
+    if (p.taxRate !== undefined) gstMeta.taxRate = p.taxRate;
+    if (p.taxAmount !== undefined) gstMeta.taxAmount = p.taxAmount;
+    if (p.itcEligible !== undefined) gstMeta.itcEligible = p.itcEligible;
+    if (p.orderDate) gstMeta.orderDate = p.orderDate;
+
+    if (Object.keys(gstMeta).length > 0) {
+      const metaTag = `<!--GST_META:${JSON.stringify(gstMeta)}-->`;
+      finalNotes = finalNotes ? `${finalNotes}\n${metaTag}` : metaTag;
+    }
+
     return {
       id: p.id,
       po_number: p.poNumber,
@@ -1823,9 +1956,9 @@ class SupabaseDataServiceImpl implements IDataService {
       items: p.items,
       total_amount: p.totalAmount,
       payment_status: p.paymentStatus,
-      status: p.status === 'Received' ? 'RECEIVED' : 'ORDERED',
+      status: p.status === 'Received' ? 'RECEIVED' : p.status === 'Cancelled' ? 'CANCELLED' : 'ORDERED',
       received_at: p.receivedDate || null,
-      notes: p.notes,
+      notes: finalNotes,
     };
   }
 
