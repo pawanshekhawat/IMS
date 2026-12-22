@@ -346,7 +346,7 @@ export const InvoiceEditModal: React.FC<InvoiceEditModalProps> = ({
           <div>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
               <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--color-neutral-800)' }}>
-                Invoice ID (YYYYMM#)
+                Invoice ID
               </span>
               <button
                 type="button"
@@ -366,13 +366,13 @@ export const InvoiceEditModal: React.FC<InvoiceEditModalProps> = ({
                   cursor: 'pointer',
                 }}
               >
-                Auto-assign for date
+                Auto-assign next
               </button>
             </div>
             <Input
               value={invoiceNumber}
               onChange={(e) => setInvoiceNumber(e.target.value.toUpperCase())}
-              placeholder="e.g. INV-202612001"
+              placeholder="e.g. INV-001"
             />
           </div>
         </div>

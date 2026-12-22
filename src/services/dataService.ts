@@ -630,27 +630,22 @@ class SupabaseDataServiceImpl implements IDataService {
     return data ? this.mapSaleFromDb(data) : undefined;
   }
 
-  async getNextInvoiceNumber(isNonGst: boolean, date: Date = new Date()): Promise<string> {
+  async getNextInvoiceNumber(isNonGst: boolean, _date: Date = new Date()): Promise<string> {
     this.ensureAuthenticated();
-    const validDate = isNaN(date.getTime()) ? new Date() : date;
     const prefix = isNonGst ? 'NG' : 'INV';
-    const yyyy = validDate.getFullYear();
-    const mm = String(validDate.getMonth() + 1).padStart(2, '0');
-    const yearMonth = `${yyyy}${mm}`;
-    const basePrefix = `${prefix}-${yearMonth}`;
 
     const supabase = getRequiredSupabase();
     const { data, error } = await supabase
       .from('sales')
       .select('invoice_number')
-      .like('invoice_number', `${basePrefix}%`);
+      .like('invoice_number', `${prefix}-%`);
 
     if (error) {
       console.warn('Could not query existing invoice numbers for sequence:', error);
     }
 
     let maxSeq = 0;
-    const pattern = new RegExp(`^${prefix}-${yearMonth}(\\d+)$`);
+    const pattern = new RegExp(`^${prefix}-(\\d+)$`);
 
     for (const row of data || []) {
       const match = typeof row.invoice_number === 'string' ? row.invoice_number.match(pattern) : null;
@@ -668,7 +663,7 @@ class SupabaseDataServiceImpl implements IDataService {
       }
     }
 
-    return `${basePrefix}${String(maxSeq + 1).padStart(3, '0')}`;
+    return `${prefix}-${String(maxSeq + 1).padStart(3, '0')}`;
   }
 
   async createSale(
@@ -714,7 +709,7 @@ class SupabaseDataServiceImpl implements IDataService {
       }
       insertError = error;
       if (error.code === '23505' && !saleData.invoiceNumber) {
-        const seqMatch = sale.invoiceNumber.match(/^((?:INV|NG)-\d{6})(\d+)$/);
+        const seqMatch = sale.invoiceNumber.match(/^((?:INV|NG)-)(\d+)$/);
         if (seqMatch) {
           const nextNum = parseInt(seqMatch[2], 10) + 1;
           sale.invoiceNumber = `${seqMatch[1]}${String(nextNum).padStart(3, '0')}`;

@@ -468,7 +468,7 @@ export const SaleCheckoutModal: React.FC<SaleCheckoutModalProps> = ({
         {/* Discounts, Date & Notes */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1.2fr', gap: '12px' }}>
           <Input
-            label="Invoice Date (YYYYMM#)"
+            label="Invoice Date"
             type="date"
             value={invoiceDate}
             onChange={(e) => setInvoiceDate(e.target.value)}
