@@ -15,6 +15,7 @@ import {
   ChevronRight,
   Landmark,
   Info,
+  ArrowUpDown,
 } from 'lucide-react';
 import { Header } from '../components/layout/Header';
 import { Card } from '../components/ui/Card';
@@ -83,6 +84,9 @@ export const GstReports: React.FC = () => {
   const [receivedPoOnly, setReceivedPoOnly] = useState(false);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
+  const [invoiceSortBy, setInvoiceSortBy] = useState<
+    'date_asc' | 'date_desc' | 'inv_asc' | 'inv_desc' | 'amount_desc' | 'amount_asc'
+  >('date_asc');
   const [exportNotice, setExportNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   // Active Tally View Tab
@@ -697,17 +701,35 @@ export const GstReports: React.FC = () => {
     );
   };
 
-  // Search filter helper for invoice lists
+  // Search & sort helper for invoice lists
   const filterSales = (list: ProcessedGstSale[]) => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return list;
-    return list.filter(
-      p =>
-        p.sale.invoiceNumber.toLowerCase().includes(q) ||
-        p.sale.customerName.toLowerCase().includes(q) ||
-        p.customerGstin.toLowerCase().includes(q) ||
-        p.posName.toLowerCase().includes(q)
-    );
+    const base = !q
+      ? [...list]
+      : list.filter(
+          p =>
+            p.sale.invoiceNumber.toLowerCase().includes(q) ||
+            p.sale.customerName.toLowerCase().includes(q) ||
+            p.customerGstin.toLowerCase().includes(q) ||
+            p.posName.toLowerCase().includes(q)
+        );
+    return base.sort((a, b) => {
+      switch (invoiceSortBy) {
+        case 'date_desc':
+          return new Date(b.sale.createdAt).getTime() - new Date(a.sale.createdAt).getTime();
+        case 'inv_asc':
+          return a.sale.invoiceNumber.localeCompare(b.sale.invoiceNumber, undefined, { numeric: true, sensitivity: 'base' });
+        case 'inv_desc':
+          return b.sale.invoiceNumber.localeCompare(a.sale.invoiceNumber, undefined, { numeric: true, sensitivity: 'base' });
+        case 'amount_desc':
+          return b.invoiceValue - a.invoiceValue;
+        case 'amount_asc':
+          return a.invoiceValue - b.invoiceValue;
+        case 'date_asc':
+        default:
+          return new Date(a.sale.createdAt).getTime() - new Date(b.sale.createdAt).getTime();
+      }
+    });
   };
 
   const handleSaveHsnConfig = () => {
@@ -1147,8 +1169,40 @@ export const GstReports: React.FC = () => {
             )}
           </div>
 
-          {/* Export & Print Buttons */}
+          {/* Export, Sort & Print Buttons */}
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
+            <div style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '5px',
+              padding: '5px 10px',
+              borderRadius: '8px',
+              border: '1px solid #CBD5E1',
+              backgroundColor: '#F8FAFC',
+            }}>
+              <ArrowUpDown size={13} color="#064D3D" />
+              <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#475569' }}>Sort:</span>
+              <select
+                value={invoiceSortBy}
+                onChange={(e) => setInvoiceSortBy(e.target.value as any)}
+                style={{
+                  border: 'none',
+                  background: 'transparent',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  color: '#0F172A',
+                  outline: 'none',
+                  cursor: 'pointer',
+                }}
+              >
+                <option value="date_asc">Date: Oldest First</option>
+                <option value="date_desc">Date: Newest First</option>
+                <option value="inv_asc">Invoice ID: Low → High</option>
+                <option value="inv_desc">Invoice ID: High → Low</option>
+                <option value="amount_desc">Amount: High → Low</option>
+                <option value="amount_asc">Amount: Low → High</option>
+              </select>
+            </div>
             <Button
               variant="outlined"
               size="sm"

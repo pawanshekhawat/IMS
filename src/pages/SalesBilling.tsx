@@ -14,7 +14,8 @@ import {
   IndianRupee,
   AlertCircle,
   Clock,
-  User
+  User,
+  ArrowUpDown
 } from 'lucide-react';
 import { Header } from '../components/layout/Header';
 import { Button } from '../components/ui/Button';
@@ -44,6 +45,10 @@ export const SalesBilling: React.FC = () => {
   const [billingMode, setBillingMode] = useState<'gst' | 'non_gst'>('gst');
   const [showAllCatalogInMode, setShowAllCatalogInMode] = useState<boolean>(false);
   const [historyFilter, setHistoryFilter] = useState<'ALL' | 'GST' | 'NON_GST'>('ALL');
+  const [historySearch, setHistorySearch] = useState<string>('');
+  const [historySortBy, setHistorySortBy] = useState<
+    'date_desc' | 'date_asc' | 'inv_desc' | 'inv_asc' | 'amount_desc' | 'amount_asc' | 'customer_asc'
+  >('date_desc');
   const [checkoutInitialCustomer, setCheckoutInitialCustomer] = useState<{
     customerId?: string;
     customerName?: string;
@@ -68,6 +73,9 @@ export const SalesBilling: React.FC = () => {
   // Pending Tab Filters
   const [pendingFilter, setPendingFilter] = useState<'ALL' | 'PARTIAL' | 'PENDING'>('ALL');
   const [pendingSearch, setPendingSearch] = useState<string>('');
+  const [pendingSortBy, setPendingSortBy] = useState<
+    'date_desc' | 'date_asc' | 'due_desc' | 'due_asc' | 'inv_desc' | 'inv_asc' | 'customer_asc'
+  >('date_desc');
 
   // Invoice Deletion & History Clear State
   const [saleToDelete, setSaleToDelete] = useState<Sale | null>(null);
@@ -262,11 +270,38 @@ export const SalesBilling: React.FC = () => {
     return matchesCategory && matchesSearch;
   });
 
-  const filteredSalesHistory = salesHistory.filter(s => {
-    if (historyFilter === 'GST') return !s.isNonGst;
-    if (historyFilter === 'NON_GST') return Boolean(s.isNonGst);
-    return true;
-  });
+  const filteredSalesHistory = salesHistory
+    .filter(s => {
+      if (historyFilter === 'GST' && s.isNonGst) return false;
+      if (historyFilter === 'NON_GST' && !s.isNonGst) return false;
+      if (historySearch.trim()) {
+        const q = historySearch.trim().toLowerCase();
+        const matchInv = s.invoiceNumber.toLowerCase().includes(q);
+        const matchCust = s.customerName.toLowerCase().includes(q);
+        const matchPhone = s.customerPhone ? s.customerPhone.toLowerCase().includes(q) : false;
+        if (!matchInv && !matchCust && !matchPhone) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      switch (historySortBy) {
+        case 'date_asc':
+          return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+        case 'inv_desc':
+          return b.invoiceNumber.localeCompare(a.invoiceNumber, undefined, { numeric: true, sensitivity: 'base' });
+        case 'inv_asc':
+          return a.invoiceNumber.localeCompare(b.invoiceNumber, undefined, { numeric: true, sensitivity: 'base' });
+        case 'amount_desc':
+          return (b.grandTotal || 0) - (a.grandTotal || 0);
+        case 'amount_asc':
+          return (a.grandTotal || 0) - (b.grandTotal || 0);
+        case 'customer_asc':
+          return (a.customerName || '').localeCompare(b.customerName || '');
+        case 'date_desc':
+        default:
+          return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      }
+    });
 
   const historyColumns: TableColumn<Sale>[] = [
     {
@@ -419,23 +454,47 @@ export const SalesBilling: React.FC = () => {
     pendingInvoices.map(s => s.customerId || s.customerPhone || s.customerName)
   ).size;
 
-  const filteredPendingInvoices = pendingInvoices.filter(s => {
-    const paid = s.paidAmount !== undefined ? s.paidAmount : (s.paymentStatus === 'Pending' ? 0 : s.grandTotal);
-    const pending = s.pendingAmount !== undefined ? s.pendingAmount : Math.max(0, s.grandTotal - paid);
-    const isPartial = s.paymentStatus === 'Partial' || (paid > 0 && pending > 0);
+  const filteredPendingInvoices = pendingInvoices
+    .filter(s => {
+      const paid = s.paidAmount !== undefined ? s.paidAmount : (s.paymentStatus === 'Pending' ? 0 : s.grandTotal);
+      const pending = s.pendingAmount !== undefined ? s.pendingAmount : Math.max(0, s.grandTotal - paid);
+      const isPartial = s.paymentStatus === 'Partial' || (paid > 0 && pending > 0);
 
-    if (pendingFilter === 'PARTIAL' && !isPartial) return false;
-    if (pendingFilter === 'PENDING' && isPartial) return false;
+      if (pendingFilter === 'PARTIAL' && !isPartial) return false;
+      if (pendingFilter === 'PENDING' && isPartial) return false;
 
-    if (pendingSearch.trim()) {
-      const q = pendingSearch.toLowerCase();
-      const matchInv = s.invoiceNumber.toLowerCase().includes(q);
-      const matchName = s.customerName.toLowerCase().includes(q);
-      const matchPhone = s.customerPhone ? s.customerPhone.toLowerCase().includes(q) : false;
-      return matchInv || matchName || matchPhone;
-    }
-    return true;
-  });
+      if (pendingSearch.trim()) {
+        const q = pendingSearch.toLowerCase();
+        const matchInv = s.invoiceNumber.toLowerCase().includes(q);
+        const matchName = s.customerName.toLowerCase().includes(q);
+        const matchPhone = s.customerPhone ? s.customerPhone.toLowerCase().includes(q) : false;
+        return matchInv || matchName || matchPhone;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      const getPending = (s: Sale) => {
+        const paid = s.paidAmount !== undefined ? s.paidAmount : (s.paymentStatus === 'Pending' ? 0 : s.grandTotal);
+        return s.pendingAmount !== undefined ? s.pendingAmount : Math.max(0, s.grandTotal - paid);
+      };
+      switch (pendingSortBy) {
+        case 'date_asc':
+          return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+        case 'due_desc':
+          return getPending(b) - getPending(a);
+        case 'due_asc':
+          return getPending(a) - getPending(b);
+        case 'inv_desc':
+          return b.invoiceNumber.localeCompare(a.invoiceNumber, undefined, { numeric: true, sensitivity: 'base' });
+        case 'inv_asc':
+          return a.invoiceNumber.localeCompare(b.invoiceNumber, undefined, { numeric: true, sensitivity: 'base' });
+        case 'customer_asc':
+          return (a.customerName || '').localeCompare(b.customerName || '');
+        case 'date_desc':
+        default:
+          return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      }
+    });
 
   const pendingColumns: TableColumn<Sale>[] = [
     {
@@ -1097,7 +1156,7 @@ export const SalesBilling: React.FC = () => {
         /* Sales Invoices History View */
         <div style={{ padding: '24px 28px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
               {[
                 { id: 'ALL', label: `All Bills (${salesHistory.length})` },
                 { id: 'GST', label: `GST Invoices (${salesHistory.filter(s => !s.isNonGst).length})` },
@@ -1124,17 +1183,62 @@ export const SalesBilling: React.FC = () => {
               ))}
             </div>
 
-            {isAdmin && salesHistory.length > 0 && (
-              <Button
-                variant="outlined"
-                size="sm"
-                icon={<Trash2 size={13} color="#DC2626" />}
-                onClick={() => setBatchClearSalesOpen(true)}
-                style={{ borderColor: 'rgba(239, 68, 68, 0.4)', color: '#DC2626', fontWeight: 700 }}
-              >
-                Clear Complete Sales History ({salesHistory.length} Invoices)
-              </Button>
-            )}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              <div style={{ width: '230px' }}>
+                <Input
+                  placeholder="Search invoice # or customer..."
+                  value={historySearch}
+                  onChange={(e) => setHistorySearch(e.target.value)}
+                  icon={<Search size={14} color="var(--color-neutral-400)" />}
+                />
+              </div>
+
+              <div style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                backgroundColor: '#FFFFFF',
+                border: '1px solid var(--color-neutral-300)',
+                borderRadius: '9999px',
+                padding: '6px 12px',
+              }}>
+                <ArrowUpDown size={14} color="var(--color-primary-800)" />
+                <span style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--color-neutral-600)' }}>Sort by:</span>
+                <select
+                  value={historySortBy}
+                  onChange={(e) => setHistorySortBy(e.target.value as any)}
+                  style={{
+                    border: 'none',
+                    background: 'transparent',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    color: 'var(--color-neutral-900)',
+                    outline: 'none',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <option value="date_desc">Date: Newest First</option>
+                  <option value="date_asc">Date: Oldest First</option>
+                  <option value="inv_desc">Invoice ID: High → Low</option>
+                  <option value="inv_asc">Invoice ID: Low → High</option>
+                  <option value="amount_desc">Amount: High → Low</option>
+                  <option value="amount_asc">Amount: Low → High</option>
+                  <option value="customer_asc">Customer: A → Z</option>
+                </select>
+              </div>
+
+              {isAdmin && salesHistory.length > 0 && (
+                <Button
+                  variant="outlined"
+                  size="sm"
+                  icon={<Trash2 size={13} color="#DC2626" />}
+                  onClick={() => setBatchClearSalesOpen(true)}
+                  style={{ borderColor: 'rgba(239, 68, 68, 0.4)', color: '#DC2626', fontWeight: 700 }}
+                >
+                  Clear Complete Sales History ({salesHistory.length} Invoices)
+                </Button>
+              )}
+            </div>
           </div>
 
           <Table
@@ -1363,13 +1467,49 @@ export const SalesBilling: React.FC = () => {
               </button>
             </div>
 
-            <div style={{ width: '320px' }}>
-              <Input
-                placeholder="Search customer, phone, or bill #..."
-                value={pendingSearch}
-                onChange={(e) => setPendingSearch(e.target.value)}
-                icon={<Search size={15} color="var(--color-neutral-400)" />}
-              />
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              <div style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                backgroundColor: '#FFFFFF',
+                border: '1px solid var(--color-neutral-300)',
+                borderRadius: '9999px',
+                padding: '6px 12px',
+              }}>
+                <ArrowUpDown size={14} color="var(--color-primary-800)" />
+                <span style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--color-neutral-600)' }}>Sort by:</span>
+                <select
+                  value={pendingSortBy}
+                  onChange={(e) => setPendingSortBy(e.target.value as any)}
+                  style={{
+                    border: 'none',
+                    background: 'transparent',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    color: 'var(--color-neutral-900)',
+                    outline: 'none',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <option value="date_desc">Date: Newest First</option>
+                  <option value="date_asc">Date: Oldest First</option>
+                  <option value="due_desc">Pending Due: High → Low</option>
+                  <option value="due_asc">Pending Due: Low → High</option>
+                  <option value="inv_desc">Invoice ID: High → Low</option>
+                  <option value="inv_asc">Invoice ID: Low → High</option>
+                  <option value="customer_asc">Customer: A → Z</option>
+                </select>
+              </div>
+
+              <div style={{ width: '280px' }}>
+                <Input
+                  placeholder="Search customer, phone, or bill #..."
+                  value={pendingSearch}
+                  onChange={(e) => setPendingSearch(e.target.value)}
+                  icon={<Search size={15} color="var(--color-neutral-400)" />}
+                />
+              </div>
             </div>
           </div>
 

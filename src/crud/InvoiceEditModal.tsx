@@ -33,6 +33,7 @@ export const InvoiceEditModal: React.FC<InvoiceEditModalProps> = ({
   onSaleUpdated,
 }) => {
   const [invoiceDate, setInvoiceDate] = useState<string>('');
+  const [invoiceNumber, setInvoiceNumber] = useState<string>('');
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -71,6 +72,7 @@ export const InvoiceEditModal: React.FC<InvoiceEditModalProps> = ({
         setInvoiceDate('');
       }
 
+      setInvoiceNumber(sale.invoiceNumber || '');
       setSelectedCustomerId(sale.customerId || '');
       setCustomerName(sale.customerName || '');
       setCustomerPhone(sale.customerPhone || '');
@@ -228,6 +230,7 @@ export const InvoiceEditModal: React.FC<InvoiceEditModalProps> = ({
       }
 
       const updated = await dataService.updateSale(sale.id, {
+        invoiceNumber: invoiceNumber.trim() || sale.invoiceNumber,
         createdAt: finalDateIso,
         customerId: selectedCustomerId || undefined,
         customerName: customerName.trim(),
@@ -315,35 +318,61 @@ export const InvoiceEditModal: React.FC<InvoiceEditModalProps> = ({
       )}
 
       <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-        {/* Invoice Date & Time */}
+        {/* Invoice Date, Time & Invoice ID */}
         <div style={{
           padding: '12px 16px',
           backgroundColor: 'var(--color-neutral-100)',
           borderRadius: 'var(--radius-lg)',
           border: '1px solid var(--color-neutral-300)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
           gap: '12px',
-          flexWrap: 'wrap',
+          alignItems: 'end',
         }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Calendar size={18} color="var(--color-primary-800)" />
-            <div>
-              <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--color-neutral-900)' }}>
-                Invoice Date & Time
-              </div>
-              <div style={{ fontSize: '11px', color: 'var(--color-neutral-500)' }}>
-                Original: {new Date(sale.createdAt).toLocaleString('en-IN')}
-              </div>
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '6px' }}>
+              <Calendar size={15} color="var(--color-primary-800)" />
+              <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--color-neutral-800)' }}>
+                Invoice Date &amp; Time
+              </span>
             </div>
-          </div>
-
-          <div style={{ width: '240px' }}>
             <Input
               type="datetime-local"
               value={invoiceDate}
               onChange={(e) => setInvoiceDate(e.target.value)}
+            />
+          </div>
+
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
+              <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--color-neutral-800)' }}>
+                Invoice ID (YYYYMM#)
+              </span>
+              <button
+                type="button"
+                onClick={async () => {
+                  const targetDate = invoiceDate ? new Date(invoiceDate) : new Date(sale.createdAt);
+                  const nextId = await dataService.getNextInvoiceNumber(isNonGstSale, targetDate);
+                  setInvoiceNumber(nextId);
+                }}
+                style={{
+                  border: 'none',
+                  background: 'none',
+                  padding: 0,
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  color: 'var(--color-primary-800)',
+                  textDecoration: 'underline',
+                  cursor: 'pointer',
+                }}
+              >
+                Auto-assign for date
+              </button>
+            </div>
+            <Input
+              value={invoiceNumber}
+              onChange={(e) => setInvoiceNumber(e.target.value.toUpperCase())}
+              placeholder="e.g. INV-202612001"
             />
           </div>
         </div>

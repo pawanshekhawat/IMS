@@ -38,6 +38,10 @@ export const SaleCheckoutModal: React.FC<SaleCheckoutModalProps> = ({
   const [discountAmount, setDiscountAmount] = useState<number>(0);
   const [taxMode, setTaxMode] = useState<'included' | 'added'>('included');
   const [notes, setNotes] = useState('');
+  const [invoiceDate, setInvoiceDate] = useState(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -89,6 +93,8 @@ export const SaleCheckoutModal: React.FC<SaleCheckoutModalProps> = ({
       setPaidAmountInput(String(grandTotal));
       setCashAmountInput('');
       setUpiAmountInput('');
+      const now = new Date();
+      setInvoiceDate(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`);
       setError('');
       if (initialCustomer) {
         setSelectedCustomerId(initialCustomer.customerId || '');
@@ -160,8 +166,14 @@ export const SaleCheckoutModal: React.FC<SaleCheckoutModalProps> = ({
 
     try {
       const selectedCustomer = customers.find(c => c.id === selectedCustomerId);
+      const now = new Date();
+      const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      const createdAtIso = invoiceDate && invoiceDate !== todayStr
+        ? new Date(`${invoiceDate}T${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`).toISOString()
+        : now.toISOString();
 
       const createdSale = await dataService.createSale({
+        createdAt: createdAtIso,
         customerId: selectedCustomerId || undefined,
         customerName: customerName.trim(),
         customerPhone: customerPhone.trim() || undefined,
@@ -453,8 +465,14 @@ export const SaleCheckoutModal: React.FC<SaleCheckoutModalProps> = ({
           </div>
         </div>
 
-        {/* Discounts & Notes */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+        {/* Discounts, Date & Notes */}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1.2fr', gap: '12px' }}>
+          <Input
+            label="Invoice Date (YYYYMM#)"
+            type="date"
+            value={invoiceDate}
+            onChange={(e) => setInvoiceDate(e.target.value)}
+          />
           <Input
             label="Special Discount (₹)"
             type="number"

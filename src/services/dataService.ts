@@ -46,7 +46,8 @@ export interface IDataService {
   // Sales & POS
   getSales(forceRefresh?: boolean): Promise<Sale[]>;
   getSaleById(id: string): Promise<Sale | undefined>;
-  createSale(saleData: Omit<Sale, 'id' | 'createdAt' | 'invoiceNumber'>): Promise<Sale>;
+  getNextInvoiceNumber(isNonGst: boolean, date?: Date): Promise<string>;
+  createSale(saleData: Omit<Sale, 'id' | 'createdAt' | 'invoiceNumber'> & { createdAt?: string; invoiceNumber?: string }): Promise<Sale>;
   updateSale(id: string, updates: Partial<Sale>, adjustStock?: boolean): Promise<Sale>;
   deleteSale(id: string, restoreInventory?: boolean): Promise<void>;
   clearAllSales(restoreInventory?: boolean): Promise<number>;
@@ -629,16 +630,60 @@ class SupabaseDataServiceImpl implements IDataService {
     return data ? this.mapSaleFromDb(data) : undefined;
   }
 
-  async createSale(saleData: Omit<Sale, 'id' | 'createdAt' | 'invoiceNumber'>): Promise<Sale> {
+  async getNextInvoiceNumber(isNonGst: boolean, date: Date = new Date()): Promise<string> {
+    this.ensureAuthenticated();
+    const validDate = isNaN(date.getTime()) ? new Date() : date;
+    const prefix = isNonGst ? 'NG' : 'INV';
+    const yyyy = validDate.getFullYear();
+    const mm = String(validDate.getMonth() + 1).padStart(2, '0');
+    const yearMonth = `${yyyy}${mm}`;
+    const basePrefix = `${prefix}-${yearMonth}`;
+
+    const supabase = getRequiredSupabase();
+    const { data, error } = await supabase
+      .from('sales')
+      .select('invoice_number')
+      .like('invoice_number', `${basePrefix}%`);
+
+    if (error) {
+      console.warn('Could not query existing invoice numbers for sequence:', error);
+    }
+
+    let maxSeq = 0;
+    const pattern = new RegExp(`^${prefix}-${yearMonth}(\\d+)$`);
+
+    for (const row of data || []) {
+      const match = typeof row.invoice_number === 'string' ? row.invoice_number.match(pattern) : null;
+      if (match && match[1]) {
+        const seq = parseInt(match[1], 10);
+        if (!isNaN(seq) && seq > maxSeq) maxSeq = seq;
+      }
+    }
+
+    for (const cached of this.cache.sales || []) {
+      const match = cached.invoiceNumber?.match(pattern);
+      if (match && match[1]) {
+        const seq = parseInt(match[1], 10);
+        if (!isNaN(seq) && seq > maxSeq) maxSeq = seq;
+      }
+    }
+
+    return `${basePrefix}${String(maxSeq + 1).padStart(3, '0')}`;
+  }
+
+  async createSale(
+    saleData: Omit<Sale, 'id' | 'createdAt' | 'invoiceNumber'> & { createdAt?: string; invoiceNumber?: string }
+  ): Promise<Sale> {
     this.ensureAuthenticated();
     // Anti-double-submit debounce (1.5 seconds) to prevent accidental duplicate customer charges
     rateLimiter.checkMinInterval('sale_checkout_debounce', 1500, 'sale invoice transaction');
     // Rate limit: max 15 sales invoices per minute
     rateLimiter.enforceLimit('create_sale_limit', 15, 60 * 1000, 'create sales invoices');
 
-    const now = new Date().toISOString();
-    const prefix = saleData.isNonGst ? 'NG' : 'INV';
-    const invoiceNumber = `${prefix}-${Date.now().toString().slice(-6)}`;
+    const effectiveDate = saleData.createdAt ? new Date(saleData.createdAt) : new Date();
+    const now = isNaN(effectiveDate.getTime()) ? new Date().toISOString() : effectiveDate.toISOString();
+    let invoiceNumber = saleData.invoiceNumber?.trim() || await this.getNextInvoiceNumber(Boolean(saleData.isNonGst), effectiveDate);
+
     const sale: Sale = {
       ...saleData,
       id: `sale_${Date.now()}`,
@@ -659,10 +704,29 @@ class SupabaseDataServiceImpl implements IDataService {
     const supabase = getRequiredSupabase();
 
     // 1. Insert Sale record into Supabase FIRST so a failed insert never leaves orphaned stock deductions
-    const { error } = await supabase.from('sales').insert(this.mapSaleToDb(sale));
-    if (error) {
-      console.error('Supabase createSale error:', error);
-      throw new Error(`Failed to save invoice in cloud database: ${error.message}`);
+    // Retry with incremented sequence if two concurrent checkouts collide on invoice_number
+    let insertError: any = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const { error } = await supabase.from('sales').insert(this.mapSaleToDb(sale));
+      if (!error) {
+        insertError = null;
+        break;
+      }
+      insertError = error;
+      if (error.code === '23505' && !saleData.invoiceNumber) {
+        const seqMatch = sale.invoiceNumber.match(/^((?:INV|NG)-\d{6})(\d+)$/);
+        if (seqMatch) {
+          const nextNum = parseInt(seqMatch[2], 10) + 1;
+          sale.invoiceNumber = `${seqMatch[1]}${String(nextNum).padStart(3, '0')}`;
+          invoiceNumber = sale.invoiceNumber;
+          continue;
+        }
+      }
+      break;
+    }
+    if (insertError) {
+      console.error('Supabase createSale error:', insertError);
+      throw new Error(`Failed to save invoice in cloud database: ${insertError.message}`);
     }
 
     // 2. Deduct Stock for sold items (aggregated by productId, bypassing manual single-item rate limit)
