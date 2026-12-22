@@ -31,6 +31,18 @@ src-tauri/target
 *.key
 src-tauri/*.key
 
+# Capacitor / Android (Gradle caches & compiled binaries; native android/ project stays tracked)
+android/.gradle/
+android/app/build/
+android/build/
+android/.idea/
+android/*.iml
+android/app/*.iml
+android/local.properties
+.gradle/
+dist-apk/
+*.apk
+
 # Database schemas & sensitive SQL
 supabase/
 *.sql

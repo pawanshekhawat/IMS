@@ -7,12 +7,16 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "build:desktop": "tauri build --bundles nsis",
+    "build:apk": "powershell -ExecutionPolicy Bypass -File scripts/build_apk.ps1",
+    "cap:sync": "npm run build && npx cap sync android",
     "release": "node scripts/release.js",
     "lint": "oxlint",
     "preview": "vite preview",
     "tauri": "tauri"
   },
   "dependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/core": "^9.2.0",
     "@supabase/supabase-js": "^2.116.0",
     "@tanstack/react-query": "^5.103.1",
     "@tauri-apps/api": "~2.11.1",
@@ -27,6 +31,7 @@
     "react-router-dom": "^7.18.4"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.2.0",
     "@tauri-apps/cli": "^2.11.5",
     "@types/node": "^24.13.3",
     "@types/react": "^19.2.18",

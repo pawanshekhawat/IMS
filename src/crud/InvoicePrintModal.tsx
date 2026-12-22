@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { Printer, FileText, Receipt as ReceiptIcon } from 'lucide-react';
+import { Printer, FileText, Receipt as ReceiptIcon, MessageCircle } from 'lucide-react';
 import { Modal } from '../components/ui/Modal';
 import { Button } from '../components/ui/Button';
 import type { Sale, Customer } from '../types';
 import { dataService } from '../services/dataService';
+import { buildInvoiceWhatsAppMessage, openWhatsAppChat } from '../utils/whatsapp';
 
 interface InvoicePrintModalProps {
   isOpen: boolean;
@@ -87,6 +88,12 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
     setTimeout(cleanup, 1000);
   };
 
+  const handleSendWhatsApp = async () => {
+    const phone = customerDetails?.phone || sale.customerPhone;
+    const msg = buildInvoiceWhatsAppMessage(sale);
+    await openWhatsAppChat(phone, msg);
+  };
+
   const formattedDate = new Date(sale.createdAt).toLocaleDateString('en-IN', {
     day: '2-digit',
     month: 'short',
@@ -123,16 +130,28 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
             Close
           </Button>
 
-          <Button
-            variant="tertiary"
-            size="md"
-            icon={<Printer size={16} />}
-            onClick={handlePrint}
-            type="button"
-            style={{ minWidth: '150px' }}
-          >
-            {printFormat === 'A4' ? 'Print A4 Invoice' : 'Print Thermal Slip'}
-          </Button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <Button
+              variant="secondary"
+              size="md"
+              icon={<MessageCircle size={15} />}
+              onClick={handleSendWhatsApp}
+              type="button"
+            >
+              Send via WhatsApp
+            </Button>
+
+            <Button
+              variant="tertiary"
+              size="md"
+              icon={<Printer size={16} />}
+              onClick={handlePrint}
+              type="button"
+              style={{ minWidth: '150px' }}
+            >
+              {printFormat === 'A4' ? 'Print A4 Invoice' : 'Print Thermal Slip'}
+            </Button>
+          </div>
         </div>
       }
     >

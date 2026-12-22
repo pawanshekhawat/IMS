@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { isTauri } from '@tauri-apps/api/core';
 import { 
   RefreshCw, 
   Download, 
@@ -64,7 +65,8 @@ export const AppUpdates: React.FC = () => {
 
   const handleInstallUpdate = async () => {
     if (!updateInfo?.rawUpdate) {
-      window.open('https://github.com/pawanshekhawat/IMS/releases', '_blank');
+      const targetUrl = updateInfo?.apkUrl || 'https://github.com/pawanshekhawat/IMS/releases/latest';
+      window.open(targetUrl, '_blank');
       return;
     }
     setUpdateStatus('downloading');
@@ -94,12 +96,18 @@ export const AppUpdates: React.FC = () => {
   };
 
   const currentVersion = updateService.getCurrentVersion();
+  const isDesktopTauri = isTauri();
+  const isCapacitorMobile = Boolean((window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.());
 
   return (
     <>
       <Header
-        title="Desktop App Updates"
-        subtitle="Manage software releases and Over-The-Air (OTA) updates for this PC"
+        title={isCapacitorMobile ? 'Mobile App Updates' : 'Desktop App Updates'}
+        subtitle={
+          isCapacitorMobile
+            ? 'Check for new Android APK releases for Garhwal Lights IMS'
+            : 'Manage software releases and Over-The-Air (OTA) updates for this PC'
+        }
       />
 
       <div style={{ padding: '24px 28px', display: 'flex', flexDirection: 'column', gap: '24px', maxWidth: '960px' }}>
@@ -220,7 +228,7 @@ export const AppUpdates: React.FC = () => {
                     icon={<Download size={15} color="#FFFFFF" />}
                     onClick={handleInstallUpdate}
                   >
-                    Download & Install Update Now
+                    {isDesktopTauri ? 'Download & Install Update Now' : 'Download Latest Android APK'}
                   </Button>
                 </div>
 

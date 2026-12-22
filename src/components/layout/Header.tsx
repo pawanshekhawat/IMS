@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, Plus, Calendar, AlertCircle, AlertTriangle } from 'lucide-react';
+import { Search, Plus, Calendar, AlertCircle, AlertTriangle, Menu } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { BusinessCalendarModal } from '../calendar/BusinessCalendarModal';
 import { dataService } from '../../services/dataService';
@@ -75,37 +75,32 @@ export const Header: React.FC<HeaderProps> = ({
   });
 
   return (
-    <header
-      style={{
-        height: '74px',
-        minHeight: '74px',
-        flexShrink: 0,
-        width: '100%',
-        boxSizing: 'border-box',
-        padding: '0 28px',
-        backgroundColor: '#FFFFFF',
-        borderBottom: '1px solid var(--color-neutral-300)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        userSelect: 'none',
-      }}
-    >
+    <header className="app-header">
       {/* Page Title & Breadcrumb */}
-      <div style={{ minWidth: 0, flexShrink: 1, marginRight: '16px' }}>
-        <h2 style={{ fontSize: '20px', fontWeight: 800, color: 'var(--color-neutral-900)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-          {title}
-        </h2>
-        {subtitle && (
-          <p style={{ fontSize: '13px', color: 'var(--color-neutral-500)', marginTop: '2px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {subtitle}
-          </p>
-        )}
+      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: '1 1 200px' }}>
+        <button
+          type="button"
+          className="mobile-menu-btn"
+          aria-label="Open navigation menu"
+          onClick={() => window.dispatchEvent(new CustomEvent('toggle-mobile-sidebar'))}
+        >
+          <Menu size={20} />
+        </button>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <h2 style={{ fontSize: '20px', fontWeight: 800, color: 'var(--color-neutral-900)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {title}
+          </h2>
+          {subtitle && (
+            <p style={{ fontSize: '13px', color: 'var(--color-neutral-500)', marginTop: '2px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {subtitle}
+            </p>
+          )}
+        </div>
       </div>
 
       {/* Center Search / Action Area */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexShrink: 0 }}>
-        <div style={{ position: 'relative', width: '260px', flexShrink: 0 }}>
+      <div className="app-header-actions">
+        <div className="app-header-search">
           <Search
             size={16}
             color="var(--color-neutral-500)"
@@ -184,6 +179,7 @@ export const Header: React.FC<HeaderProps> = ({
         {isAdmin ? (
           <button
             type="button"
+            className="app-header-clock"
             onClick={() => setIsCalendarOpen(true)}
             style={{
               display: 'flex',
@@ -218,6 +214,7 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         ) : (
           <div
+            className="app-header-clock"
             style={{
               display: 'flex',
               alignItems: 'center',

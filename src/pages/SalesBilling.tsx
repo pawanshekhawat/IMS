@@ -15,7 +15,8 @@ import {
   AlertCircle,
   Clock,
   User,
-  ArrowUpDown
+  ArrowUpDown,
+  MessageCircle
 } from 'lucide-react';
 import { Header } from '../components/layout/Header';
 import { Button } from '../components/ui/Button';
@@ -31,6 +32,8 @@ import { DeleteRecordModal } from '../crud/DeleteRecordModal';
 import { InvoiceEditModal } from '../crud/InvoiceEditModal';
 import { ReceivePaymentModal } from '../crud/ReceivePaymentModal';
 import { CustomerDetailsModal } from '../crud/CustomerDetailsModal';
+import { WhatsAppComposeModal } from '../crud/WhatsAppComposeModal';
+import { buildPendingPaymentWhatsAppMessage } from '../utils/whatsapp';
 import { useAuth } from '../context/AuthContext';
 
 export const SalesBilling: React.FC = () => {
@@ -69,6 +72,7 @@ export const SalesBilling: React.FC = () => {
   const [saleForEdit, setSaleForEdit] = useState<Sale | null>(null);
   const [saleForReceivePayment, setSaleForReceivePayment] = useState<Sale | null>(null);
   const [customerForDetails, setCustomerForDetails] = useState<Customer | null>(null);
+  const [saleForWhatsApp, setSaleForWhatsApp] = useState<Sale | null>(null);
 
   // Pending Tab Filters
   const [pendingFilter, setPendingFilter] = useState<'ALL' | 'PARTIAL' | 'PENDING'>('ALL');
@@ -633,6 +637,15 @@ export const SalesBilling: React.FC = () => {
             title="Receive Payment against this bill"
           >
             Collect
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={<MessageCircle size={13} />}
+            onClick={() => setSaleForWhatsApp(s)}
+            title="Send Pending Payment Reminder on WhatsApp"
+          >
+            WhatsApp
           </Button>
           <Button
             variant="outlined"
@@ -1630,6 +1643,24 @@ export const SalesBilling: React.FC = () => {
         variant={confirmDialog.variant}
         isAlertOnly={confirmDialog.isAlertOnly}
       />
+
+      {saleForWhatsApp && (() => {
+        const linkedCust = customers.find(
+          c => c.id === saleForWhatsApp.customerId || (saleForWhatsApp.customerPhone && c.phone === saleForWhatsApp.customerPhone)
+        );
+        const targetPhone = saleForWhatsApp.customerPhone || linkedCust?.phone || '';
+        return (
+          <WhatsAppComposeModal
+            isOpen={!!saleForWhatsApp}
+            onClose={() => setSaleForWhatsApp(null)}
+            title={`WhatsApp Payment Reminder • ${saleForWhatsApp.invoiceNumber}`}
+            subtitle={`Customer: ${saleForWhatsApp.customerName}${targetPhone ? ` • ${targetPhone}` : ''}`}
+            recipients={[{ id: saleForWhatsApp.id, name: saleForWhatsApp.customerName, phone: targetPhone }]}
+            initialMessage={buildPendingPaymentWhatsAppMessage(saleForWhatsApp)}
+            templateCategory="pending_payment"
+          />
+        );
+      })()}
     </>
   );
 };

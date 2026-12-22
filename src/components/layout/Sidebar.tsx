@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -17,6 +17,8 @@ import {
   LogOut,
   UserCheck,
   RefreshCw,
+  Wrench,
+  BadgeIndianRupee,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { updateService } from '../../services/updateService';
@@ -28,6 +30,18 @@ interface SidebarProps {
 export const Sidebar: React.FC<SidebarProps> = ({ onNewSaleClick: _onNewSaleClick }) => {
   const { user, role, logout } = useAuth();
   const navigate = useNavigate();
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  useEffect(() => {
+    const onToggle = () => setMobileOpen(prev => !prev);
+    const onClose = () => setMobileOpen(false);
+    window.addEventListener('toggle-mobile-sidebar', onToggle);
+    window.addEventListener('close-mobile-sidebar', onClose);
+    return () => {
+      window.removeEventListener('toggle-mobile-sidebar', onToggle);
+      window.removeEventListener('close-mobile-sidebar', onClose);
+    };
+  }, []);
 
   const allNavItems = [
     { label: 'Dashboard', path: '/', icon: LayoutDashboard, roles: ['admin'] },
@@ -41,6 +55,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ onNewSaleClick: _onNewSaleClic
     { label: 'Products', path: '/products', icon: Package, roles: ['admin', 'staff'] },
     { label: 'Without GST Products', path: '/without-gst-products', icon: Layers, roles: ['admin'] },
     { label: 'Customers', path: '/customers', icon: Users, roles: ['admin', 'staff'] },
+    { label: 'Electricians', path: '/electricians', icon: Wrench, roles: ['admin'] },
+    { label: 'Staff & Attendance', path: '/staff', icon: BadgeIndianRupee, roles: ['admin'] },
     { label: 'Inventory', path: '/inventory', icon: Warehouse, roles: ['admin', 'staff'] },
     { label: 'Purchases', path: '/purchases', icon: ShoppingBag, roles: ['admin'] },
     { label: 'Suppliers', path: '/suppliers', icon: Truck, roles: ['admin'] },
@@ -60,21 +76,30 @@ export const Sidebar: React.FC<SidebarProps> = ({ onNewSaleClick: _onNewSaleClic
   };
 
   return (
-    <aside
-      style={{
-        width: '260px',
-        minWidth: '260px',
-        maxWidth: '260px',
-        flexShrink: 0,
-        height: '100vh',
-        backgroundColor: '#FFFFFF',
-        borderRight: '1px solid var(--color-neutral-300)',
-        display: 'flex',
-        flexDirection: 'column',
-        userSelect: 'none',
-        zIndex: 10,
-      }}
-    >
+    <>
+      {mobileOpen && (
+        <div
+          className="mobile-sidebar-backdrop"
+          onClick={() => setMobileOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+      <aside
+        className={`app-sidebar${mobileOpen ? ' open' : ''}`}
+        style={{
+          width: '260px',
+          minWidth: '260px',
+          maxWidth: '260px',
+          flexShrink: 0,
+          height: '100vh',
+          backgroundColor: '#FFFFFF',
+          borderRight: '1px solid var(--color-neutral-300)',
+          display: 'flex',
+          flexDirection: 'column',
+          userSelect: 'none',
+          zIndex: 10,
+        }}
+      >
       {/* Brand Header */}
       <div
         style={{
@@ -118,6 +143,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onNewSaleClick: _onNewSaleClic
             <NavLink
               key={item.path}
               to={item.path}
+              onClick={() => setMobileOpen(false)}
               style={({ isActive }) => ({
                 display: 'flex',
                 alignItems: 'center',
@@ -293,5 +319,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ onNewSaleClick: _onNewSaleClic
         </button>
       </div>
     </aside>
+    </>
   );
 };

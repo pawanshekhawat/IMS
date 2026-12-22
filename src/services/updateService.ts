@@ -9,6 +9,7 @@ export interface UpdateInfo {
   notes?: string;
   publishedAt?: string;
   rawUpdate?: Update | null;
+  apkUrl?: string;
 }
 
 export type ProgressCallback = (progress: {
@@ -54,12 +55,15 @@ class UpdateService {
         const data = await res.json();
         const latestTag = (data.tag_name || '').replace(/^v/, '');
         const isHigher = this.compareVersions(latestTag, currentVersion) > 0;
+        const assets = Array.isArray(data.assets) ? data.assets : [];
+        const apkAsset = assets.find((a: { name?: string }) => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.apk'));
         return {
           available: isHigher,
           currentVersion,
           latestVersion: latestTag || currentVersion,
           notes: data.body || 'New features and showroom improvements.',
           publishedAt: data.published_at,
+          apkUrl: apkAsset?.browser_download_url,
         };
       }
     } catch {
@@ -73,17 +77,14 @@ class UpdateService {
     };
   }
 
-  public async downloadAndInstall(
-    update: Update,
-    onProgress?: ProgressCallback
-  ): Promise<void> {
+  private createEventHandler(onProgress?: ProgressCallback) {
     let downloaded = 0;
     let total = 0;
 
-    await update.downloadAndInstall((event) => {
+    return (event: { event: string; data?: any }) => {
       switch (event.event) {
         case 'Started':
-          total = event.data.contentLength || 0;
+          total = event.data?.contentLength || 0;
           onProgress?.({
             percent: 0,
             downloadedBytes: 0,
@@ -91,9 +92,9 @@ class UpdateService {
           });
           break;
         case 'Progress':
-          downloaded += event.data.chunkLength;
+          downloaded += event.data?.chunkLength || 0;
           onProgress?.({
-            percent: total > 0 ? Math.round((downloaded / total) * 100) : 50,
+            percent: total > 0 ? Math.min(99, Math.round((downloaded / total) * 100)) : 50,
             downloadedBytes: downloaded,
             totalBytes: total,
           });
@@ -106,7 +107,33 @@ class UpdateService {
           });
           break;
       }
-    });
+    };
+  }
+
+  /**
+   * Downloads and verifies the update package WITHOUT closing the app yet.
+   * Call `installAndRestart(update)` once ready to apply the update on Windows.
+   */
+  public async downloadOnly(update: Update, onProgress?: ProgressCallback): Promise<void> {
+    await update.download(this.createEventHandler(onProgress));
+  }
+
+  /**
+   * Installs a previously downloaded update. On Windows NSIS, this launches the installer
+   * and exits the running process automatically with `restartAfterInstall: true`.
+   */
+  public async installAndRestart(update: Update): Promise<void> {
+    await update.install({ restartAfterInstall: true });
+    // Fallback for non-Windows platforms where install() doesn't exit automatically
+    await this.relaunch();
+  }
+
+  public async downloadAndInstall(
+    update: Update,
+    onProgress?: ProgressCallback
+  ): Promise<void> {
+    await this.downloadOnly(update, onProgress);
+    await this.installAndRestart(update);
   }
 
   public async relaunch(): Promise<void> {

@@ -3,6 +3,7 @@ import { Printer, MessageCircle, Copy, Check, Download } from 'lucide-react';
 import { Modal } from '../components/ui/Modal';
 import { Button } from '../components/ui/Button';
 import type { Quotation } from '../types';
+import { openWhatsAppChat } from '../utils/whatsapp';
 
 interface QuotationPrintModalProps {
   isOpen: boolean;
@@ -125,14 +126,8 @@ export const QuotationPrintModal: React.FC<QuotationPrintModalProps> = ({
     setTimeout(() => setCopied(false), 1800);
   };
 
-  const handleSendWhatsApp = () => {
-    const digits = (quotation.customerPhone || '').replace(/\D/g, '');
-    const phoneParam = digits.length === 10 ? `91${digits}` : digits;
-    const text = encodeURIComponent(buildShareText());
-    const url = phoneParam
-      ? `https://wa.me/${phoneParam}?text=${text}`
-      : `https://wa.me/?text=${text}`;
-    window.open(url, '_blank');
+  const handleSendWhatsApp = async () => {
+    await openWhatsAppChat(quotation.customerPhone, buildShareText());
   };
 
   return (

@@ -16,7 +16,10 @@ import { Inventory } from './pages/Inventory';
 import { Expenses } from './pages/Expenses';
 import { Reports } from './pages/Reports';
 import { GstReports } from './pages/GstReports';
+import { Electricians } from './pages/Electricians';
+import { StaffManagement } from './pages/StaffManagement';
 import { Settings } from './pages/Settings';
+import { DeveloperConsole } from './pages/DeveloperConsole';
 import { AppUpdates } from './pages/AppUpdates';
 
 import { AutoUpdateManager } from './components/common/AutoUpdateManager';
@@ -112,10 +115,34 @@ export function App() {
                 }
               />
               <Route
+                path="electricians"
+                element={
+                  <ProtectedRoute requiredRole="admin">
+                    <Electricians />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="staff"
+                element={
+                  <ProtectedRoute requiredRole="admin">
+                    <StaffManagement />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
                 path="settings"
                 element={
                   <ProtectedRoute requiredRole="admin">
                     <Settings />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="developer"
+                element={
+                  <ProtectedRoute requiredRole="admin">
+                    <DeveloperConsole />
                   </ProtectedRoute>
                 }
               />

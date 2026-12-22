@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Terminal as DevTerminalIcon } from 'lucide-react';
 import { 
   RefreshCw, 
   CheckCircle,
@@ -25,6 +27,7 @@ import { authService } from '../services/authService';
 import { updateService, type UpdateInfo } from '../services/updateService';
 
 export const Settings: React.FC = () => {
+  const navigate = useNavigate();
   const { user, updateDisplayName } = useAuth();
   const [adminDisplayName, setAdminDisplayName] = useState(
     user?.displayName || 'Himanshu Choudhary (Owner)'
@@ -990,6 +993,31 @@ export const Settings: React.FC = () => {
             )}
           </div>
         </Card>
+
+        {/* Discreet Corner Developer Diagnostics Button */}
+        <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: '4px' }}>
+          <button
+            type="button"
+            onClick={() => navigate('/developer')}
+            title="Open Developer Diagnostics & Security Audit Panel"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '6px 12px',
+              borderRadius: '8px',
+              border: '1px dashed #CBD5E1',
+              backgroundColor: 'rgba(15, 23, 42, 0.04)',
+              color: '#475569',
+              fontSize: '11.5px',
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            <DevTerminalIcon size={13} />
+            <span>Developer Only</span>
+          </button>
+        </div>
       </div>
 
       <ConfirmModal

@@ -1,4 +1,5 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, useCallback } from 'react';
+import { isTauri } from '@tauri-apps/api/core';
 import { ArrowUpCircle, RefreshCw, CheckCircle2, X, Clock, Sparkles } from 'lucide-react';
 import { updateService, type UpdateInfo } from '../../services/updateService';
 import { Button } from '../ui/Button';
@@ -9,92 +10,133 @@ export const AutoUpdateManager: React.FC = () => {
   const [progress, setProgress] = useState<number>(0);
   const [countdown, setCountdown] = useState<number>(5);
   const [isDismissed, setIsDismissed] = useState<boolean>(false);
+
+  const isBusyRef = useRef(false);
+  const readyUpdateRef = useRef<UpdateInfo | null>(null);
+  const postponedVersionRef = useRef<string | null>(null);
   const countdownTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const statusRef = useRef<'idle' | 'checking' | 'downloading' | 'ready' | 'postponed'>('idle');
+
+  const updateStatus = useCallback((next: 'idle' | 'checking' | 'downloading' | 'ready' | 'postponed') => {
+    statusRef.current = next;
+    setStatus(next);
+  }, []);
+
+  const clearCountdown = useCallback(() => {
+    if (countdownTimerRef.current) {
+      clearInterval(countdownTimerRef.current);
+      countdownTimerRef.current = null;
+    }
+  }, []);
+
+  const handleInstallAndRestartNow = useCallback(async () => {
+    clearCountdown();
+    const target = readyUpdateRef.current;
+    try {
+      if (target?.rawUpdate) {
+        await updateService.installAndRestart(target.rawUpdate);
+      } else {
+        await updateService.relaunch();
+      }
+    } catch (err) {
+      console.error('Failed to install update / restart application:', err);
+      readyUpdateRef.current = null;
+      updateStatus('idle');
+      isBusyRef.current = false;
+    }
+  }, [clearCountdown, updateStatus]);
+
+  const startAutoRestartCountdown = useCallback(() => {
+    setCountdown(5);
+    clearCountdown();
+
+    countdownTimerRef.current = setInterval(() => {
+      setCountdown((prev) => {
+        if (prev <= 1) {
+          clearCountdown();
+          void handleInstallAndRestartNow();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+  }, [clearCountdown, handleInstallAndRestartNow]);
+
+  const runAutoUpdateCheck = useCallback(async () => {
+    // Single-flight guard: never overlap checks/downloads or re-download an already-ready update
+    if (isBusyRef.current || statusRef.current === 'downloading' || statusRef.current === 'ready') {
+      return;
+    }
+
+    isBusyRef.current = true;
+    try {
+      updateStatus('checking');
+      const info = await updateService.checkForUpdates();
+
+      if (info && info.available && info.rawUpdate) {
+        if (postponedVersionRef.current === info.latestVersion) {
+          updateStatus('postponed');
+          isBusyRef.current = false;
+          return;
+        }
+
+        setUpdateInfo(info);
+        setIsDismissed(false);
+        updateStatus('downloading');
+        setProgress(0);
+
+        // Download & verify first WITHOUT killing the app yet
+        await updateService.downloadOnly(info.rawUpdate, (p) => {
+          setProgress(p.percent);
+        });
+
+        readyUpdateRef.current = info;
+        updateStatus('ready');
+        startAutoRestartCountdown();
+      } else {
+        updateStatus('idle');
+      }
+    } catch (err) {
+      console.warn('[AutoUpdateManager] Background update check/download skipped:', err);
+      updateStatus('idle');
+    } finally {
+      if (!readyUpdateRef.current) {
+        isBusyRef.current = false;
+      }
+    }
+  }, [startAutoRestartCountdown, updateStatus]);
 
   useEffect(() => {
-    // Check if auto-update is enabled in settings (defaults to true)
+    if (!isTauri()) return;
     const isAutoUpdateEnabled = localStorage.getItem('auto_update_enabled') !== 'false';
     if (!isAutoUpdateEnabled) return;
 
-    // Initial check 4 seconds after app starts
     const initialTimer = setTimeout(() => {
-      runAutoUpdateCheck();
+      void runAutoUpdateCheck();
     }, 4000);
 
-    // Periodic check every 5 minutes
     const intervalTimer = setInterval(() => {
       const currentAuto = localStorage.getItem('auto_update_enabled') !== 'false';
-      if (currentAuto && status === 'idle') {
-        runAutoUpdateCheck();
+      if (currentAuto && statusRef.current === 'idle' && !isBusyRef.current) {
+        void runAutoUpdateCheck();
       }
     }, 1000 * 60 * 5);
 
     return () => {
       clearTimeout(initialTimer);
       clearInterval(intervalTimer);
-      if (countdownTimerRef.current) {
-        clearInterval(countdownTimerRef.current);
-      }
+      clearCountdown();
     };
-  }, [status]);
-
-  const runAutoUpdateCheck = async () => {
-    try {
-      setStatus('checking');
-      const info = await updateService.checkForUpdates();
-      if (info && info.available && info.rawUpdate) {
-        setUpdateInfo(info);
-        setStatus('downloading');
-        setProgress(0);
-
-        // Automatically start download and installation
-        await updateService.downloadAndInstall(info.rawUpdate, (p) => {
-          setProgress(p.percent);
-        });
-
-        // Download finished and verified cryptographically
-        setStatus('ready');
-        startAutoRestartCountdown();
-      } else {
-        setStatus('idle');
-      }
-    } catch (err) {
-      console.warn('[AutoUpdateManager] Background update check/download skipped:', err);
-      setStatus('idle');
-    }
-  };
-
-  const startAutoRestartCountdown = () => {
-    setCountdown(5);
-    if (countdownTimerRef.current) {
-      clearInterval(countdownTimerRef.current);
-    }
-
-    countdownTimerRef.current = setInterval(() => {
-      setCountdown((prev) => {
-        if (prev <= 1) {
-          if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
-          handleRelaunchNow();
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-  };
-
-  const handleRelaunchNow = async () => {
-    try {
-      await updateService.relaunch();
-    } catch (err) {
-      console.error('Failed to restart application:', err);
-    }
-  };
+  }, [runAutoUpdateCheck, clearCountdown]);
 
   const handlePostpone = () => {
-    if (countdownTimerRef.current) {
-      clearInterval(countdownTimerRef.current);
+    clearCountdown();
+    if (updateInfo?.latestVersion) {
+      postponedVersionRef.current = updateInfo.latestVersion;
     }
-    setStatus('postponed');
+    readyUpdateRef.current = null;
+    isBusyRef.current = false;
+    updateStatus('postponed');
     setIsDismissed(true);
   };
 
@@ -157,12 +199,12 @@ export const AutoUpdateManager: React.FC = () => {
             <div style={{ fontSize: '14px', fontWeight: 800, color: 'var(--color-neutral-900, #0C1711)' }}>
               {status === 'downloading'
                 ? `Updating Garhwal Lights IMS (v${updateInfo?.latestVersion || ''})`
-                : `Update Ready to Apply!`}
+                : `Update Ready to Install (v${updateInfo?.latestVersion || ''})`}
             </div>
             <div style={{ fontSize: '12px', color: 'var(--color-neutral-500, #6B7280)', marginTop: '2px' }}>
               {status === 'downloading'
                 ? 'Downloading new release files in the background...'
-                : `Restarting automatically in ${countdown}s to finish install`}
+                : `Installing & restarting automatically in ${countdown}s...`}
             </div>
           </div>
         </div>
@@ -223,16 +265,16 @@ export const AutoUpdateManager: React.FC = () => {
             size="sm"
             style={{ flex: 1, padding: '8px 12px' }}
             icon={<ArrowUpCircle size={15} color="#FFFFFF" />}
-            onClick={handleRelaunchNow}
+            onClick={handleInstallAndRestartNow}
           >
-            Restart Now ({countdown}s)
+            Install &amp; Restart Now ({countdown}s)
           </Button>
           <Button
             variant="outlined"
             size="sm"
             icon={<Clock size={14} />}
             onClick={handlePostpone}
-            title="Postpone restart for later"
+            title="Postpone install for later"
           >
             Postpone
           </Button>

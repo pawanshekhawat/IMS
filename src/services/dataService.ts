@@ -1,6 +1,7 @@
 import { getRequiredSupabase } from './supabaseClient';
 import { authService } from './authService';
 import { rateLimiter } from './rateLimiter';
+import { auditService } from './auditService';
 import type { 
   Product, 
   Customer, 
@@ -10,7 +11,13 @@ import type {
   Expense, 
   StockMovement, 
   DashboardStats,
-  Quotation 
+  Quotation,
+  Electrician,
+  ElectricianSite,
+  WhatsAppTemplate,
+  StaffMember,
+  StaffAttendance,
+  StaffSalaryPayment
 } from '../types';
 
 export type CacheEntity = 
@@ -21,7 +28,13 @@ export type CacheEntity =
   | 'purchases' 
   | 'expenses' 
   | 'stockMovements'
-  | 'quotations';
+  | 'quotations'
+  | 'electricians'
+  | 'electricianSites'
+  | 'whatsappTemplates'
+  | 'staffMembers'
+  | 'staffAttendance'
+  | 'staffSalaries';
 
 export interface IDataService {
   // Products
@@ -80,6 +93,37 @@ export interface IDataService {
   updateQuotation(id: string, updates: Partial<Quotation>): Promise<Quotation>;
   deleteQuotation(id: string): Promise<void>;
 
+  // Electricians & Sites (Admin Only)
+  getElectricians(forceRefresh?: boolean): Promise<Electrician[]>;
+  createElectrician(data: Omit<Electrician, 'id' | 'createdAt'>): Promise<Electrician>;
+  updateElectrician(id: string, updates: Partial<Electrician>): Promise<Electrician>;
+  deleteElectrician(id: string): Promise<void>;
+
+  getElectricianSites(forceRefresh?: boolean): Promise<ElectricianSite[]>;
+  createElectricianSite(data: Omit<ElectricianSite, 'id' | 'createdAt'>): Promise<ElectricianSite>;
+  updateElectricianSite(id: string, updates: Partial<ElectricianSite>): Promise<ElectricianSite>;
+  deleteElectricianSite(id: string): Promise<void>;
+
+  // WhatsApp Message Templates
+  getWhatsAppTemplates(forceRefresh?: boolean): Promise<WhatsAppTemplate[]>;
+  createWhatsAppTemplate(data: Omit<WhatsAppTemplate, 'id' | 'createdAt'>): Promise<WhatsAppTemplate>;
+  deleteWhatsAppTemplate(id: string): Promise<void>;
+
+  // Staff Management, Attendance & Salaries (Admin Only)
+  getStaffMembers(forceRefresh?: boolean): Promise<StaffMember[]>;
+  createStaffMember(data: Omit<StaffMember, 'id' | 'createdAt'>): Promise<StaffMember>;
+  updateStaffMember(id: string, updates: Partial<StaffMember>): Promise<StaffMember>;
+  deleteStaffMember(id: string): Promise<void>;
+
+  getStaffAttendance(forceRefresh?: boolean): Promise<StaffAttendance[]>;
+  upsertStaffAttendance(data: Omit<StaffAttendance, 'id' | 'createdAt'>): Promise<StaffAttendance>;
+  deleteStaffAttendance(id: string): Promise<void>;
+
+  getStaffSalaries(forceRefresh?: boolean): Promise<StaffSalaryPayment[]>;
+  createStaffSalary(data: Omit<StaffSalaryPayment, 'id' | 'createdAt'>): Promise<StaffSalaryPayment>;
+  updateStaffSalary(id: string, updates: Partial<StaffSalaryPayment>): Promise<StaffSalaryPayment>;
+  deleteStaffSalary(id: string): Promise<void>;
+
   // Cache Management
   invalidateCache(entity?: CacheEntity): void;
 }
@@ -116,6 +160,12 @@ interface MemoryCache {
   expenses: Expense[] | null;
   stockMovements: StockMovement[] | null;
   quotations: Quotation[] | null;
+  electricians: Electrician[] | null;
+  electricianSites: ElectricianSite[] | null;
+  whatsappTemplates: WhatsAppTemplate[] | null;
+  staffMembers: StaffMember[] | null;
+  staffAttendance: StaffAttendance[] | null;
+  staffSalaries: StaffSalaryPayment[] | null;
 }
 
 class SupabaseDataServiceImpl implements IDataService {
@@ -132,6 +182,12 @@ class SupabaseDataServiceImpl implements IDataService {
     expenses: null,
     stockMovements: null,
     quotations: null,
+    electricians: null,
+    electricianSites: null,
+    whatsappTemplates: null,
+    staffMembers: null,
+    staffAttendance: null,
+    staffSalaries: null,
   };
 
   public invalidateCache(entity?: CacheEntity): void {
@@ -147,6 +203,12 @@ class SupabaseDataServiceImpl implements IDataService {
         expenses: null,
         stockMovements: null,
         quotations: null,
+        electricians: null,
+        electricianSites: null,
+        whatsappTemplates: null,
+        staffMembers: null,
+        staffAttendance: null,
+        staffSalaries: null,
       };
     }
   }
@@ -331,6 +393,8 @@ class SupabaseDataServiceImpl implements IDataService {
     // Rate limit: max 15 deletions per 30 seconds
     rateLimiter.enforceLimit('delete_product_limit', 15, 30 * 1000, 'delete products');
 
+    const deletedItem = this.cache.products?.find(p => p.id === id);
+
     // 1. Instantly delete from local memory cache for immediate UI responsiveness
     const prevProducts = this.cache.products;
     if (this.cache.products) {
@@ -346,6 +410,13 @@ class SupabaseDataServiceImpl implements IDataService {
       console.error('Supabase deleteProduct error:', error);
       throw new Error(`Failed to delete product from cloud database: ${error.message}`);
     }
+
+    auditService.logActivity(
+      'DELETE',
+      'Product',
+      deletedItem ? `${deletedItem.name} (${deletedItem.sku})` : id,
+      deletedItem ? `Stock was ${deletedItem.stockQuantity} ${deletedItem.unit} • Price ₹${deletedItem.sellingPrice}` : undefined
+    );
   }
 
   // ==========================================
@@ -450,6 +521,8 @@ class SupabaseDataServiceImpl implements IDataService {
     // Rate limit: max 15 deletions per 30 seconds
     rateLimiter.enforceLimit('delete_customer_limit', 15, 30 * 1000, 'delete customers');
 
+    const deletedCust = this.cache.customers?.find(c => c.id === id);
+
     // 1. Instantly delete from local memory cache
     const prevCustomers = this.cache.customers;
     if (this.cache.customers) {
@@ -464,6 +537,13 @@ class SupabaseDataServiceImpl implements IDataService {
       console.error('Supabase deleteCustomer error:', error);
       throw new Error(`Failed to delete customer from cloud database: ${error.message}`);
     }
+
+    auditService.logActivity(
+      'DELETE',
+      'Customer',
+      deletedCust?.name || id,
+      deletedCust?.phone ? `Phone: ${deletedCust.phone}` : undefined
+    );
   }
 
   // ==========================================
@@ -565,6 +645,8 @@ class SupabaseDataServiceImpl implements IDataService {
     // Rate limit: max 15 deletions per 30 seconds
     rateLimiter.enforceLimit('delete_supplier_limit', 15, 30 * 1000, 'delete suppliers');
 
+    const deletedSupp = this.cache.suppliers?.find(s => s.id === id);
+
     // 1. Instantly delete from local memory cache
     const prevSuppliers = this.cache.suppliers;
     if (this.cache.suppliers) {
@@ -579,6 +661,13 @@ class SupabaseDataServiceImpl implements IDataService {
       console.error('Supabase deleteSupplier error:', error);
       throw new Error(`Failed to delete supplier from cloud database: ${error.message}`);
     }
+
+    auditService.logActivity(
+      'DELETE',
+      'Supplier',
+      deletedSupp?.name || id,
+      deletedSupp?.phone ? `Phone: ${deletedSupp.phone}` : undefined
+    );
   }
 
   // ==========================================
@@ -849,6 +938,13 @@ class SupabaseDataServiceImpl implements IDataService {
       }
     }
 
+    auditService.logActivity(
+      'CREATE',
+      'Invoice',
+      `#${sale.invoiceNumber}`,
+      `${sale.customerName} • ₹${sale.grandTotal.toLocaleString('en-IN')} (${sale.items.length} items)`
+    );
+
     return sale;
   }
 
@@ -991,6 +1087,13 @@ class SupabaseDataServiceImpl implements IDataService {
       throw new Error(`Failed to update invoice in cloud database: ${error.message}`);
     }
 
+    auditService.logActivity(
+      'UPDATE',
+      'Invoice',
+      `#${updatedSale.invoiceNumber}`,
+      `${updatedSale.customerName} • ₹${updatedSale.grandTotal.toLocaleString('en-IN')}`
+    );
+
     return updatedSale;
   }
 
@@ -1066,6 +1169,13 @@ class SupabaseDataServiceImpl implements IDataService {
       console.error('Supabase deleteSale error:', error);
       throw new Error(`Failed to delete invoice from cloud database: ${error.message}`);
     }
+
+    auditService.logActivity(
+      'DELETE',
+      'Invoice',
+      `#${sale.invoiceNumber}`,
+      `${sale.customerName} • ₹${sale.grandTotal.toLocaleString('en-IN')} • Stock restored: ${restoreInventory ? 'Yes' : 'No'}`
+    );
   }
 
   async clearAllSales(restoreInventory: boolean = false): Promise<number> {
@@ -1077,6 +1187,12 @@ class SupabaseDataServiceImpl implements IDataService {
     for (const sale of sales) {
       await this.deleteSale(sale.id, restoreInventory);
     }
+    auditService.logActivity(
+      'BULK_DELETE',
+      'Invoices',
+      `${count} invoices cleared`,
+      `Stock restored: ${restoreInventory ? 'Yes' : 'No'}`
+    );
     return count;
   }
 
@@ -1273,6 +1389,13 @@ class SupabaseDataServiceImpl implements IDataService {
       throw new Error(`Failed to update purchase order in cloud database: ${error.message}`);
     }
 
+    auditService.logActivity(
+      'RECEIVE_PO',
+      'Purchase Order',
+      `#${updated.poNumber}`,
+      `${updated.supplierName} • ₹${updated.totalAmount.toLocaleString('en-IN')} (${updated.items.length} items)`
+    );
+
     return updated;
   }
 
@@ -1363,6 +1486,13 @@ class SupabaseDataServiceImpl implements IDataService {
       console.error('Supabase deletePurchase error:', error);
       throw new Error(`Failed to delete purchase order from cloud database: ${error.message}`);
     }
+
+    auditService.logActivity(
+      'DELETE',
+      'Purchase Order',
+      `#${po.poNumber}`,
+      `${po.supplierName} • ₹${po.totalAmount.toLocaleString('en-IN')} • Stock deducted: ${deductStock ? 'Yes' : 'No'}`
+    );
   }
 
   async clearAllPurchases(deductStock: boolean = false): Promise<number> {
@@ -1374,6 +1504,12 @@ class SupabaseDataServiceImpl implements IDataService {
     for (const po of pos) {
       await this.deletePurchase(po.id, deductStock);
     }
+    auditService.logActivity(
+      'BULK_DELETE',
+      'Purchase Orders',
+      `${count} POs cleared`,
+      `Stock deducted: ${deductStock ? 'Yes' : 'No'}`
+    );
     return count;
   }
 
@@ -1440,6 +1576,8 @@ class SupabaseDataServiceImpl implements IDataService {
     // Rate limit: max 15 deletions per 30 seconds
     rateLimiter.enforceLimit('delete_expense_limit', 15, 30 * 1000, 'delete showroom expenses');
 
+    const deletedExp = this.cache.expenses?.find(e => e.id === id);
+
     // 1. Instantly delete from local memory cache
     const prevExpenses = this.cache.expenses;
     if (this.cache.expenses) {
@@ -1454,6 +1592,13 @@ class SupabaseDataServiceImpl implements IDataService {
       console.error('Supabase deleteExpense error:', error);
       throw new Error(`Failed to delete expense from cloud database: ${error.message}`);
     }
+
+    auditService.logActivity(
+      'DELETE',
+      'Expense',
+      deletedExp ? `${deletedExp.category}: ${deletedExp.paidTo}${deletedExp.notes ? ` (${deletedExp.notes})` : ''}` : id,
+      deletedExp ? `₹${deletedExp.amount.toLocaleString('en-IN')} (${deletedExp.date})` : undefined
+    );
   }
 
   // ==========================================
@@ -1495,7 +1640,14 @@ class SupabaseDataServiceImpl implements IDataService {
     this.ensureAuthenticated();
     // Rate limit: max 30 manual stock adjustments per minute
     rateLimiter.enforceLimit('adjust_stock_limit', 30, 60 * 1000, 'perform stock adjustments');
-    await this.applyStockAdjustment(productId, quantityChange, type, reason);
+    const res = await this.applyStockAdjustment(productId, quantityChange, type, reason);
+    const prod = this.cache.products?.find(p => p.id === productId);
+    auditService.logActivity(
+      'STOCK_ADJUST',
+      'Inventory',
+      prod?.name || productId,
+      `${type} (${quantityChange >= 0 ? '+' : ''}${quantityChange})${res ? ` [${res.previousStock}→${res.newStock}]` : ''} • ${reason}`
+    );
   }
 
   private async applyStockAdjustment(
@@ -1700,6 +1852,7 @@ class SupabaseDataServiceImpl implements IDataService {
 
   async deleteQuotation(id: string): Promise<void> {
     this.ensureAdminRole('delete customer quotations');
+    const deletedQ = this.cache.quotations?.find(q => q.id === id);
     const prev = this.cache.quotations;
     if (this.cache.quotations) {
       this.cache.quotations = this.cache.quotations.filter(q => q.id !== id);
@@ -1712,6 +1865,475 @@ class SupabaseDataServiceImpl implements IDataService {
       console.error('Supabase deleteQuotation error:', error);
       throw new Error(`Failed to delete quotation from cloud database: ${error.message}`);
     }
+
+    auditService.logActivity(
+      'DELETE',
+      'Quotation',
+      deletedQ ? `#${deletedQ.quoteNumber} (${deletedQ.customerName})` : id,
+      deletedQ ? `₹${deletedQ.grandTotal.toLocaleString('en-IN')}` : undefined
+    );
+  }
+
+  // ==========================================
+  // GENERIC PROFILE DOCUMENT HELPERS (store_profile JSON docs)
+  // ==========================================
+  private async fetchProfileDocs<T extends { createdAt: string }>(prefix: string): Promise<T[]> {
+    const supabase = getRequiredSupabase();
+    const { data, error } = await supabase
+      .from('store_profile')
+      .select('*')
+      .like('id', `${prefix}%`)
+      .order('updated_at', { ascending: false });
+
+    if (error) {
+      console.error(`Supabase fetch ${prefix} error:`, error);
+      throw new Error(`Failed to load records from cloud database: ${error.message}`);
+    }
+
+    const list: T[] = [];
+    for (const row of data || []) {
+      try {
+        if (row.address) {
+          const parsed = JSON.parse(row.address) as T;
+          list.push({ ...parsed, id: row.id } as T);
+        }
+      } catch {
+        // skip malformed doc
+      }
+    }
+    list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    return list;
+  }
+
+  private toProfileRow(id: string, name: string, tagline: string, phone: string, payload: unknown) {
+    return {
+      id,
+      name: name || 'Record',
+      tagline: tagline || '',
+      gstin: '',
+      phone: phone || '',
+      email: '',
+      address: JSON.stringify(payload),
+      updated_at: new Date().toISOString(),
+    };
+  }
+
+  // ==========================================
+  // ELECTRICIANS & SITES (Admin Only)
+  // ==========================================
+  async getElectricians(forceRefresh = false): Promise<Electrician[]> {
+    this.ensureAdminRole('manage electricians');
+    if (!forceRefresh && this.cache.electricians !== null) {
+      return [...this.cache.electricians];
+    }
+    const list = await this.fetchProfileDocs<Electrician>('elec_');
+    this.cache.electricians = list;
+    return [...list];
+  }
+
+  async createElectrician(data: Omit<Electrician, 'id' | 'createdAt'>): Promise<Electrician> {
+    this.ensureAdminRole('add electricians');
+    const item: Electrician = {
+      ...data,
+      id: `elec_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      createdAt: new Date().toISOString(),
+    };
+    if (this.cache.electricians) {
+      this.cache.electricians = [item, ...this.cache.electricians];
+    }
+    const supabase = getRequiredSupabase();
+    const { error } = await supabase
+      .from('store_profile')
+      .insert(this.toProfileRow(item.id, item.name, item.area || 'Electrician', item.phone, item));
+    if (error) {
+      if (this.cache.electricians) {
+        this.cache.electricians = this.cache.electricians.filter(e => e.id !== item.id);
+      }
+      throw new Error(`Failed to save electrician: ${error.message}`);
+    }
+    return item;
+  }
+
+  async updateElectrician(id: string, updates: Partial<Electrician>): Promise<Electrician> {
+    this.ensureAdminRole('update electricians');
+    const list = await this.getElectricians();
+    const existing = list.find(e => e.id === id);
+    if (!existing) throw new Error('Electrician not found');
+    const updated: Electrician = { ...existing, ...updates, id: existing.id };
+    if (this.cache.electricians) {
+      this.cache.electricians = this.cache.electricians.map(e => (e.id === id ? updated : e));
+    }
+    const supabase = getRequiredSupabase();
+    const { error } = await supabase
+      .from('store_profile')
+      .update(this.toProfileRow(updated.id, updated.name, updated.area || 'Electrician', updated.phone, updated))
+      .eq('id', id);
+    if (error) {
+      if (this.cache.electricians) {
+        this.cache.electricians = this.cache.electricians.map(e => (e.id === id ? existing : e));
+      }
+      throw new Error(`Failed to update electrician: ${error.message}`);
+    }
+    return updated;
+  }
+
+  async deleteElectrician(id: string): Promise<void> {
+    this.ensureAdminRole('delete electricians');
+    const deletedEl = this.cache.electricians?.find(e => e.id === id);
+    const prev = this.cache.electricians;
+    if (this.cache.electricians) {
+      this.cache.electricians = this.cache.electricians.filter(e => e.id !== id);
+    }
+    const supabase = getRequiredSupabase();
+    const { error } = await supabase.from('store_profile').delete().eq('id', id);
+    if (error) {
+      this.cache.electricians = prev;
+      throw new Error(`Failed to delete electrician: ${error.message}`);
+    }
+    auditService.logActivity(
+      'DELETE',
+      'Electrician',
+      deletedEl?.name || id,
+      deletedEl?.phone ? `Phone: ${deletedEl.phone}` : undefined
+    );
+  }
+
+  async getElectricianSites(forceRefresh = false): Promise<ElectricianSite[]> {
+    this.ensureAdminRole('view electrician sites');
+    if (!forceRefresh && this.cache.electricianSites !== null) {
+      return [...this.cache.electricianSites];
+    }
+    const list = await this.fetchProfileDocs<ElectricianSite>('esite_');
+    this.cache.electricianSites = list;
+    return [...list];
+  }
+
+  async createElectricianSite(data: Omit<ElectricianSite, 'id' | 'createdAt'>): Promise<ElectricianSite> {
+    this.ensureAdminRole('add electrician sites');
+    const item: ElectricianSite = {
+      ...data,
+      id: `esite_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      createdAt: new Date().toISOString(),
+    };
+    if (this.cache.electricianSites) {
+      this.cache.electricianSites = [item, ...this.cache.electricianSites];
+    }
+    const supabase = getRequiredSupabase();
+    const { error } = await supabase
+      .from('store_profile')
+      .insert(this.toProfileRow(item.id, item.siteName, item.electricianName, item.clientPhone || '', item));
+    if (error) {
+      if (this.cache.electricianSites) {
+        this.cache.electricianSites = this.cache.electricianSites.filter(s => s.id !== item.id);
+      }
+      throw new Error(`Failed to save site: ${error.message}`);
+    }
+    return item;
+  }
+
+  async updateElectricianSite(id: string, updates: Partial<ElectricianSite>): Promise<ElectricianSite> {
+    this.ensureAdminRole('update electrician sites');
+    const list = await this.getElectricianSites();
+    const existing = list.find(s => s.id === id);
+    if (!existing) throw new Error('Site record not found');
+    const updated: ElectricianSite = { ...existing, ...updates, id: existing.id };
+    if (this.cache.electricianSites) {
+      this.cache.electricianSites = this.cache.electricianSites.map(s => (s.id === id ? updated : s));
+    }
+    const supabase = getRequiredSupabase();
+    const { error } = await supabase
+      .from('store_profile')
+      .update(this.toProfileRow(updated.id, updated.siteName, updated.electricianName, updated.clientPhone || '', updated))
+      .eq('id', id);
+    if (error) {
+      if (this.cache.electricianSites) {
+        this.cache.electricianSites = this.cache.electricianSites.map(s => (s.id === id ? existing : s));
+      }
+      throw new Error(`Failed to update site: ${error.message}`);
+    }
+    return updated;
+  }
+
+  async deleteElectricianSite(id: string): Promise<void> {
+    this.ensureAdminRole('delete electrician sites');
+    const deletedSite = this.cache.electricianSites?.find(s => s.id === id);
+    const prev = this.cache.electricianSites;
+    if (this.cache.electricianSites) {
+      this.cache.electricianSites = this.cache.electricianSites.filter(s => s.id !== id);
+    }
+    const supabase = getRequiredSupabase();
+    const { error } = await supabase.from('store_profile').delete().eq('id', id);
+    if (error) {
+      this.cache.electricianSites = prev;
+      throw new Error(`Failed to delete site: ${error.message}`);
+    }
+    auditService.logActivity(
+      'DELETE',
+      'Electrician Site',
+      deletedSite ? `${deletedSite.siteName} (${deletedSite.electricianName})` : id
+    );
+  }
+
+  // ==========================================
+  // WHATSAPP MESSAGE TEMPLATES
+  // ==========================================
+  async getWhatsAppTemplates(forceRefresh = false): Promise<WhatsAppTemplate[]> {
+    this.ensureAuthenticated();
+    if (!forceRefresh && this.cache.whatsappTemplates !== null) {
+      return [...this.cache.whatsappTemplates];
+    }
+    const list = await this.fetchProfileDocs<WhatsAppTemplate>('wtpl_');
+    this.cache.whatsappTemplates = list;
+    return [...list];
+  }
+
+  async createWhatsAppTemplate(data: Omit<WhatsAppTemplate, 'id' | 'createdAt'>): Promise<WhatsAppTemplate> {
+    this.ensureAuthenticated();
+    const tpl: WhatsAppTemplate = {
+      ...data,
+      id: `wtpl_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      createdAt: new Date().toISOString(),
+    };
+    if (this.cache.whatsappTemplates) {
+      this.cache.whatsappTemplates = [tpl, ...this.cache.whatsappTemplates];
+    }
+    const supabase = getRequiredSupabase();
+    const { error } = await supabase
+      .from('store_profile')
+      .insert(this.toProfileRow(tpl.id, tpl.title, tpl.category, '', tpl));
+    if (error) {
+      if (this.cache.whatsappTemplates) {
+        this.cache.whatsappTemplates = this.cache.whatsappTemplates.filter(t => t.id !== tpl.id);
+      }
+      throw new Error(`Failed to save WhatsApp template: ${error.message}`);
+    }
+    return tpl;
+  }
+
+  async deleteWhatsAppTemplate(id: string): Promise<void> {
+    this.ensureAuthenticated();
+    const prev = this.cache.whatsappTemplates;
+    if (this.cache.whatsappTemplates) {
+      this.cache.whatsappTemplates = this.cache.whatsappTemplates.filter(t => t.id !== id);
+    }
+    const supabase = getRequiredSupabase();
+    const { error } = await supabase.from('store_profile').delete().eq('id', id);
+    if (error) {
+      this.cache.whatsappTemplates = prev;
+      throw new Error(`Failed to delete WhatsApp template: ${error.message}`);
+    }
+  }
+
+  // ==========================================
+  // STAFF MANAGEMENT, ATTENDANCE & SALARIES (Admin Only)
+  // ==========================================
+  async getStaffMembers(forceRefresh = false): Promise<StaffMember[]> {
+    this.ensureAdminRole('view staff members');
+    if (!forceRefresh && this.cache.staffMembers !== null) {
+      return [...this.cache.staffMembers];
+    }
+    const list = await this.fetchProfileDocs<StaffMember>('staffm_');
+    this.cache.staffMembers = list;
+    return [...list];
+  }
+
+  async createStaffMember(data: Omit<StaffMember, 'id' | 'createdAt'>): Promise<StaffMember> {
+    this.ensureAdminRole('add staff members');
+    const member: StaffMember = {
+      ...data,
+      id: `staffm_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      createdAt: new Date().toISOString(),
+    };
+    if (this.cache.staffMembers) {
+      this.cache.staffMembers = [member, ...this.cache.staffMembers];
+    }
+    const supabase = getRequiredSupabase();
+    const { error } = await supabase
+      .from('store_profile')
+      .insert(this.toProfileRow(member.id, member.name, member.role, member.phone || '', member));
+    if (error) {
+      if (this.cache.staffMembers) {
+        this.cache.staffMembers = this.cache.staffMembers.filter(m => m.id !== member.id);
+      }
+      throw new Error(`Failed to save staff member: ${error.message}`);
+    }
+    return member;
+  }
+
+  async updateStaffMember(id: string, updates: Partial<StaffMember>): Promise<StaffMember> {
+    this.ensureAdminRole('update staff members');
+    const list = await this.getStaffMembers();
+    const existing = list.find(m => m.id === id);
+    if (!existing) throw new Error('Staff member not found');
+    const updated: StaffMember = { ...existing, ...updates, id: existing.id };
+    if (this.cache.staffMembers) {
+      this.cache.staffMembers = this.cache.staffMembers.map(m => (m.id === id ? updated : m));
+    }
+    const supabase = getRequiredSupabase();
+    const { error } = await supabase
+      .from('store_profile')
+      .update(this.toProfileRow(updated.id, updated.name, updated.role, updated.phone || '', updated))
+      .eq('id', id);
+    if (error) {
+      if (this.cache.staffMembers) {
+        this.cache.staffMembers = this.cache.staffMembers.map(m => (m.id === id ? existing : m));
+      }
+      throw new Error(`Failed to update staff member: ${error.message}`);
+    }
+    return updated;
+  }
+
+  async deleteStaffMember(id: string): Promise<void> {
+    this.ensureAdminRole('delete staff members');
+    const deletedSt = this.cache.staffMembers?.find(m => m.id === id);
+    const prev = this.cache.staffMembers;
+    if (this.cache.staffMembers) {
+      this.cache.staffMembers = this.cache.staffMembers.filter(m => m.id !== id);
+    }
+    const supabase = getRequiredSupabase();
+    const { error } = await supabase.from('store_profile').delete().eq('id', id);
+    if (error) {
+      this.cache.staffMembers = prev;
+      throw new Error(`Failed to delete staff member: ${error.message}`);
+    }
+    auditService.logActivity(
+      'DELETE',
+      'Staff Member',
+      deletedSt ? `${deletedSt.name} (${deletedSt.role})` : id
+    );
+  }
+
+  async getStaffAttendance(forceRefresh = false): Promise<StaffAttendance[]> {
+    this.ensureAdminRole('view staff attendance');
+    if (!forceRefresh && this.cache.staffAttendance !== null) {
+      return [...this.cache.staffAttendance];
+    }
+    const list = await this.fetchProfileDocs<StaffAttendance>('satt_');
+    this.cache.staffAttendance = list;
+    return [...list];
+  }
+
+  async upsertStaffAttendance(data: Omit<StaffAttendance, 'id' | 'createdAt'>): Promise<StaffAttendance> {
+    this.ensureAdminRole('record staff attendance');
+    const id = `satt_${data.staffId}_${data.date}`;
+    const existingList = this.cache.staffAttendance || [];
+    const existing = existingList.find(a => a.id === id);
+    const record: StaffAttendance = {
+      ...data,
+      id,
+      createdAt: existing?.createdAt || new Date().toISOString(),
+    };
+    if (this.cache.staffAttendance) {
+      const hasIt = this.cache.staffAttendance.some(a => a.id === id);
+      this.cache.staffAttendance = hasIt
+        ? this.cache.staffAttendance.map(a => (a.id === id ? record : a))
+        : [record, ...this.cache.staffAttendance];
+    }
+    const supabase = getRequiredSupabase();
+    const { error } = await supabase
+      .from('store_profile')
+      .upsert(this.toProfileRow(record.id, record.staffName, `${record.date} • ${record.status}`, '', record));
+    if (error) {
+      throw new Error(`Failed to save staff attendance: ${error.message}`);
+    }
+    return record;
+  }
+
+  async deleteStaffAttendance(id: string): Promise<void> {
+    this.ensureAdminRole('delete staff attendance');
+    const deletedAtt = this.cache.staffAttendance?.find(a => a.id === id);
+    const prev = this.cache.staffAttendance;
+    if (this.cache.staffAttendance) {
+      this.cache.staffAttendance = this.cache.staffAttendance.filter(a => a.id !== id);
+    }
+    const supabase = getRequiredSupabase();
+    const { error } = await supabase.from('store_profile').delete().eq('id', id);
+    if (error) {
+      this.cache.staffAttendance = prev;
+      throw new Error(`Failed to delete attendance record: ${error.message}`);
+    }
+    auditService.logActivity(
+      'DELETE',
+      'Staff Attendance',
+      deletedAtt ? `${deletedAtt.staffName} (${deletedAtt.date})` : id
+    );
+  }
+
+  async getStaffSalaries(forceRefresh = false): Promise<StaffSalaryPayment[]> {
+    this.ensureAdminRole('view staff salaries');
+    if (!forceRefresh && this.cache.staffSalaries !== null) {
+      return [...this.cache.staffSalaries];
+    }
+    const list = await this.fetchProfileDocs<StaffSalaryPayment>('ssal_');
+    this.cache.staffSalaries = list;
+    return [...list];
+  }
+
+  async createStaffSalary(data: Omit<StaffSalaryPayment, 'id' | 'createdAt'>): Promise<StaffSalaryPayment> {
+    this.ensureAdminRole('record staff salary payment');
+    const item: StaffSalaryPayment = {
+      ...data,
+      id: `ssal_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      createdAt: new Date().toISOString(),
+    };
+    if (this.cache.staffSalaries) {
+      this.cache.staffSalaries = [item, ...this.cache.staffSalaries];
+    }
+    const supabase = getRequiredSupabase();
+    const { error } = await supabase
+      .from('store_profile')
+      .insert(this.toProfileRow(item.id, item.staffName, `${item.salaryMonth} • ${item.status}`, '', item));
+    if (error) {
+      if (this.cache.staffSalaries) {
+        this.cache.staffSalaries = this.cache.staffSalaries.filter(s => s.id !== item.id);
+      }
+      throw new Error(`Failed to save salary payout: ${error.message}`);
+    }
+    return item;
+  }
+
+  async updateStaffSalary(id: string, updates: Partial<StaffSalaryPayment>): Promise<StaffSalaryPayment> {
+    this.ensureAdminRole('update staff salary payment');
+    const list = await this.getStaffSalaries();
+    const existing = list.find(s => s.id === id);
+    if (!existing) throw new Error('Salary record not found');
+    const updated: StaffSalaryPayment = { ...existing, ...updates, id: existing.id };
+    if (this.cache.staffSalaries) {
+      this.cache.staffSalaries = this.cache.staffSalaries.map(s => (s.id === id ? updated : s));
+    }
+    const supabase = getRequiredSupabase();
+    const { error } = await supabase
+      .from('store_profile')
+      .update(this.toProfileRow(updated.id, updated.staffName, `${updated.salaryMonth} • ${updated.status}`, '', updated))
+      .eq('id', id);
+    if (error) {
+      if (this.cache.staffSalaries) {
+        this.cache.staffSalaries = this.cache.staffSalaries.map(s => (s.id === id ? existing : s));
+      }
+      throw new Error(`Failed to update salary payout: ${error.message}`);
+    }
+    return updated;
+  }
+
+  async deleteStaffSalary(id: string): Promise<void> {
+    this.ensureAdminRole('delete staff salary payment');
+    const deletedSal = this.cache.staffSalaries?.find(s => s.id === id);
+    const prev = this.cache.staffSalaries;
+    if (this.cache.staffSalaries) {
+      this.cache.staffSalaries = this.cache.staffSalaries.filter(s => s.id !== id);
+    }
+    const supabase = getRequiredSupabase();
+    const { error } = await supabase.from('store_profile').delete().eq('id', id);
+    if (error) {
+      this.cache.staffSalaries = prev;
+      throw new Error(`Failed to delete salary payout: ${error.message}`);
+    }
+    auditService.logActivity(
+      'DELETE',
+      'Staff Salary',
+      deletedSal ? `${deletedSal.staffName} (${deletedSal.salaryMonth})` : id,
+      deletedSal ? `Paid ₹${deletedSal.paidAmount.toLocaleString('en-IN')}` : undefined
+    );
   }
 
   // ==========================================

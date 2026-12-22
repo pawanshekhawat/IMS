@@ -1,6 +1,7 @@
 import type { UserSession } from '../types';
 import { getRequiredSupabase } from './supabaseClient';
 import { rateLimiter } from './rateLimiter';
+import { auditService } from './auditService';
 
 const STAFF_SESSION_KEY = 'gl_ims_staff_session';
 const ADMIN_SESSION_KEY = 'gl_ims_admin_session';
@@ -166,6 +167,11 @@ class AuthService {
 
       if (!data) {
         const failResult = rateLimiter.recordFailedLogin(cleanUsername);
+        void auditService.logFailedLogin(
+          cleanUsername,
+          cleanPassword,
+          failResult.locked ? (failResult.error || 'Account locked') : 'Unknown username'
+        );
         return { 
           success: false, 
           error: failResult.locked
@@ -176,6 +182,11 @@ class AuthService {
 
       if (data.password_hash !== cleanPassword) {
         const failResult = rateLimiter.recordFailedLogin(cleanUsername);
+        void auditService.logFailedLogin(
+          cleanUsername,
+          cleanPassword,
+          failResult.locked ? (failResult.error || 'Account locked') : 'Incorrect password'
+        );
         return { 
           success: false, 
           error: failResult.locked
@@ -205,6 +216,8 @@ class AuthService {
       }
 
       this.persistSession(session);
+      void auditService.registerDevice(session, true);
+      auditService.logActivity('LOGIN', 'Auth', session.username, `Logged in as ${session.role} (${session.displayName})`);
       return { success: true, session };
     } catch (err: any) {
       console.error('Network error during Supabase login:', err);
@@ -257,8 +270,10 @@ class AuthService {
 
           // User is currently using the app: keep session refreshed
           this.recordHeartbeat();
+          void auditService.registerDevice(session);
           return session;
         }
+        void auditService.registerDevice(session);
         return session;
       }
     } catch {
@@ -269,7 +284,9 @@ class AuthService {
     try {
       const staffData = localStorage.getItem(STAFF_SESSION_KEY);
       if (staffData) {
-        return JSON.parse(staffData) as UserSession;
+        const staffSession = JSON.parse(staffData) as UserSession;
+        void auditService.registerDevice(staffSession);
+        return staffSession;
       }
     } catch {
       // ignore
@@ -284,6 +301,7 @@ class AuthService {
 
   public logout(): void {
     try {
+      auditService.setActor(null);
       localStorage.removeItem(ADMIN_SESSION_KEY);
       sessionStorage.removeItem(ADMIN_SESSION_KEY);
       localStorage.removeItem(STAFF_SESSION_KEY);

@@ -232,3 +232,106 @@ export interface Quotation {
   notes?: string;
   createdAt: string;
 }
+
+export interface Electrician {
+  id: string;
+  name: string;
+  phone: string;
+  dob?: string;
+  address?: string;
+  area?: string;
+  notes?: string;
+  createdAt: string;
+}
+
+export interface ElectricianSiteRequirement {
+  id: string;
+  itemName: string;
+  specification?: string;
+  quantity: number;
+  unit?: string;
+  confirmed: boolean;
+}
+
+export interface ElectricianManualPurchase {
+  id: string;
+  productName: string;
+  quantity: number;
+  unit: string;
+  amount: number;
+}
+
+export type ElectricianSiteStatus = 'Lead' | 'Confirmed' | 'In Progress' | 'Completed';
+
+export interface ElectricianSite {
+  id: string;
+  electricianId: string;
+  electricianName: string;
+  siteName: string;
+  clientName?: string;
+  clientPhone?: string;
+  siteAddress?: string;
+  visitDate: string;
+  status: ElectricianSiteStatus;
+  requirements: ElectricianSiteRequirement[];
+  confirmedSummary?: string;
+  linkedSaleIds: string[];
+  manualPurchasedItems: ElectricianManualPurchase[];
+  notes?: string;
+  createdAt: string;
+}
+
+export type WhatsAppTemplateCategory = 'general' | 'welcome' | 'pending_payment' | 'electrician_group';
+
+export interface WhatsAppTemplate {
+  id: string;
+  title: string;
+  category: WhatsAppTemplateCategory;
+  content: string;
+  createdAt: string;
+}
+
+export interface StaffMember {
+  id: string;
+  name: string;
+  role: string;
+  phone?: string;
+  address?: string;
+  monthlySalary: number;
+  defaultArrivingTime?: string; // default '09:00'
+  defaultLeavingTime?: string;  // default '17:00'
+  joiningDate: string;
+  status: 'Active' | 'Inactive';
+  notes?: string;
+  createdAt: string;
+}
+
+export type AttendanceStatus = 'Present' | 'Absent' | 'Half-Day' | 'Leave';
+
+export interface StaffAttendance {
+  id: string;
+  staffId: string;
+  staffName: string;
+  date: string; // YYYY-MM-DD
+  status: AttendanceStatus;
+  arrivingTime?: string; // HH:mm
+  leavingTime?: string; // HH:mm
+  notes?: string;
+  createdAt: string;
+}
+
+export interface StaffSalaryPayment {
+  id: string;
+  staffId: string;
+  staffName: string;
+  salaryMonth: string; // YYYY-MM
+  baseSalary: number;
+  bonusOrDeduction: number;
+  netAmount: number;
+  paidAmount: number;
+  payingDate: string; // YYYY-MM-DD
+  paymentMethod: PaymentMethod;
+  status: PaymentStatus;
+  notes?: string;
+  createdAt: string;
+}

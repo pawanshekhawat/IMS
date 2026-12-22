@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Garhwal Lights IMS</string>
+    <string name="title_activity_main">Garhwal Lights IMS</string>
+    <string name="package_name">com.garhwal.lights.ims</string>
+    <string name="custom_url_scheme">com.garhwal.lights.ims</string>
+</resources>

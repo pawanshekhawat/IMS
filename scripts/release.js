@@ -87,10 +87,25 @@ tauriConf.version = targetVersion;
 fs.writeFileSync(tauriConfPath, JSON.stringify(tauriConf, null, 2) + '\n');
 console.log(`✔ Updated src-tauri/tauri.conf.json to ${targetVersion}`);
 
+// 5b. Sync Android versionName & versionCode if android/app/build.gradle exists
+const androidGradlePath = path.join(rootDir, 'android', 'app', 'build.gradle');
+const filesToCommit = ['package.json', 'src-tauri/tauri.conf.json'];
+if (fs.existsSync(androidGradlePath)) {
+  let gradle = fs.readFileSync(androidGradlePath, 'utf8');
+  const vParts = parseVersion(targetVersion);
+  const vCode = (vParts[0] || 0) * 10000 + (vParts[1] || 0) * 100 + (vParts[2] || 0);
+  gradle = gradle
+    .replace(/versionCode\s+\d+/, `versionCode ${vCode}`)
+    .replace(/versionName\s+"[^"]*"/, `versionName "${targetVersion}"`);
+  fs.writeFileSync(androidGradlePath, gradle);
+  filesToCommit.push('android/app/build.gradle');
+  console.log(`✔ Updated android/app/build.gradle to ${targetVersion} (versionCode ${vCode})`);
+}
+
 // 6. Git Commit & Tag
 try {
   console.log(`\n🚀 Committing version bump and tagging ${targetTag}...`);
-  execSync(`git add package.json src-tauri/tauri.conf.json`, { cwd: rootDir, stdio: 'inherit' });
+  execSync(`git add ${filesToCommit.join(' ')}`, { cwd: rootDir, stdio: 'inherit' });
   execSync(`git commit -m "release: ${targetTag}"`, { cwd: rootDir, stdio: 'inherit' });
   execSync(`git tag ${targetTag}`, { cwd: rootDir, stdio: 'inherit' });
 
