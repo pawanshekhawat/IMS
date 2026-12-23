@@ -131,7 +131,7 @@ export const ElectricianCrudModal: React.FC<ElectricianCrudModalProps> = ({
       )}
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+        <div className="responsive-two-col" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
           <Input
             label="Electrician Full Name *"
             placeholder="e.g. Mahesh Sharma"
@@ -148,7 +148,7 @@ export const ElectricianCrudModal: React.FC<ElectricianCrudModalProps> = ({
           />
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+        <div className="responsive-two-col" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
           <Input
             label="Date of Birth (DOB)"
             type="date"

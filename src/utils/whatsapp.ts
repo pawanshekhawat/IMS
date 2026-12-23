@@ -1,5 +1,12 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { Sale } from '../types';
+
+interface WhatsAppLauncherPlugin {
+  openChat(options: { url: string; nativeUri: string }): Promise<{ openedWith: string }>;
+}
+
+const WhatsAppLauncher = registerPlugin<WhatsAppLauncherPlugin>('WhatsAppLauncher');
 
 export function normalizeWhatsAppPhone(phone?: string): string {
   const digits = (phone || '').replace(/\D/g, '');
@@ -18,24 +25,38 @@ export function buildWhatsAppUrl(phone?: string, message?: string): string {
   return textParam ? `https://wa.me/?${textParam}` : 'https://wa.me/';
 }
 
+export function buildWhatsAppNativeUri(phone?: string, message?: string): string {
+  const normalized = normalizeWhatsAppPhone(phone);
+  const params: string[] = [];
+  if (normalized) params.push(`phone=${encodeURIComponent(normalized)}`);
+  if (message) params.push(`text=${encodeURIComponent(message)}`);
+  return params.length > 0 ? `whatsapp://send?${params.join('&')}` : 'whatsapp://send';
+}
+
 export async function openExternalUrl(url: string): Promise<void> {
   if (isTauri()) {
     await invoke('open_external_url', { url });
-  } else {
-    const isCapacitor = Boolean((window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.());
-    if (isCapacitor) {
-      const win = window.open(url, '_blank');
-      if (!win) {
-        window.location.href = url;
-      }
-    } else {
-      window.open(url, '_blank', 'noopener,noreferrer');
+  } else if (Capacitor.isNativePlatform()) {
+    const win = window.open(url, '_blank');
+    if (!win) {
+      window.location.href = url;
     }
+  } else {
+    window.open(url, '_blank', 'noopener,noreferrer');
   }
 }
 
 export async function openWhatsAppChat(phone: string | undefined, message: string): Promise<void> {
   const url = buildWhatsAppUrl(phone, message);
+  if (Capacitor.isNativePlatform()) {
+    const nativeUri = buildWhatsAppNativeUri(phone, message);
+    try {
+      await WhatsAppLauncher.openChat({ url, nativeUri });
+      return;
+    } catch {
+      // Fallback below
+    }
+  }
   await openExternalUrl(url);
 }
 

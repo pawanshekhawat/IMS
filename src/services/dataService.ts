@@ -1931,8 +1931,28 @@ class SupabaseDataServiceImpl implements IDataService {
     return [...list];
   }
 
+  private normalizeElectricianPhone(phone?: string): string {
+    const digits = (phone || '').replace(/\D/g, '');
+    return digits.length >= 10 ? digits.slice(-10) : digits;
+  }
+
+  private async assertUniqueElectricianPhone(phone: string, excludeId?: string): Promise<void> {
+    const targetKey = this.normalizeElectricianPhone(phone);
+    if (!targetKey) return;
+    const existingList = await this.getElectricians(true);
+    const duplicate = existingList.find(
+      (e) => e.id !== excludeId && this.normalizeElectricianPhone(e.phone) === targetKey
+    );
+    if (duplicate) {
+      throw new Error(
+        `Electrician "${duplicate.name}" is already registered with mobile number ${duplicate.phone}. Please enter a different mobile number.`
+      );
+    }
+  }
+
   async createElectrician(data: Omit<Electrician, 'id' | 'createdAt'>): Promise<Electrician> {
     this.ensureAdminRole('add electricians');
+    await this.assertUniqueElectricianPhone(data.phone);
     const item: Electrician = {
       ...data,
       id: `elec_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
@@ -1960,6 +1980,9 @@ class SupabaseDataServiceImpl implements IDataService {
     const existing = list.find(e => e.id === id);
     if (!existing) throw new Error('Electrician not found');
     const updated: Electrician = { ...existing, ...updates, id: existing.id };
+    if (updates.phone !== undefined) {
+      await this.assertUniqueElectricianPhone(updated.phone, id);
+    }
     if (this.cache.electricians) {
       this.cache.electricians = this.cache.electricians.map(e => (e.id === id ? updated : e));
     }
