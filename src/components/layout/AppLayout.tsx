@@ -1,6 +1,7 @@
 import React from 'react';
 import { Outlet, useNavigate } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
+import { MobileBottomNav } from './MobileBottomNav';
 
 export const AppLayout: React.FC = () => {
   const navigate = useNavigate();
@@ -29,6 +30,7 @@ export const AppLayout: React.FC = () => {
         <div className="app-scroll" style={{ flex: 1, minWidth: 0, maxWidth: '100%', overflowY: 'auto', overflowX: 'hidden', display: 'flex', flexDirection: 'column' }}>
           <Outlet />
         </div>
+        <MobileBottomNav />
       </main>
     </div>
   );

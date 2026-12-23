@@ -98,11 +98,14 @@ export const Reports: React.FC = () => {
 
       <div style={{ padding: '24px 28px', display: 'flex', flexDirection: 'column', gap: '24px' }}>
         {/* Top Financial Health Tiles */}
-        <div style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-          gap: '18px',
-        }}>
+        <div
+          className="kpi-cards-grid"
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+            gap: '18px',
+          }}
+        >
           <StatCard
             label="Gross Showroom Revenue"
             value={`₹${totalRevenue.toLocaleString('en-IN')}`}
@@ -134,7 +137,7 @@ export const Reports: React.FC = () => {
         </div>
 
         {/* 2 Column Visual Breakdown */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 0.8fr', gap: '24px' }}>
+        <div className="responsive-two-col" style={{ display: 'grid', gridTemplateColumns: '1.2fr 0.8fr', gap: '24px' }}>
           {/* Category Inventory Breakdown */}
           <Card
             title="Lighting Category Stock Valuation"
@@ -146,9 +149,9 @@ export const Reports: React.FC = () => {
                 const pct = Math.round((info.value / totalVal) * 100);
                 return (
                   <div key={cat} style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}>
-                      <span style={{ fontWeight: 700, color: 'var(--color-neutral-900)' }}>{cat}</span>
-                      <span style={{ color: 'var(--color-neutral-600)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '8px', flexWrap: 'wrap', fontSize: '13px' }}>
+                      <span style={{ fontWeight: 700, color: 'var(--color-neutral-900)', minWidth: 0 }}>{cat}</span>
+                      <span style={{ color: 'var(--color-neutral-600)', fontSize: '12px', fontWeight: 600 }}>
                         ₹{info.value.toLocaleString('en-IN')} ({pct}%) • {info.count} units
                       </span>
                     </div>
@@ -194,9 +197,10 @@ export const Reports: React.FC = () => {
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
+                      gap: '10px',
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
                       <span style={{
                         width: '26px',
                         height: '26px',
@@ -208,20 +212,21 @@ export const Reports: React.FC = () => {
                         justifyContent: 'center',
                         fontWeight: 800,
                         fontSize: '12px',
+                        flexShrink: 0,
                       }}>
                         {index + 1}
                       </span>
-                      <div>
-                        <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--color-neutral-900)' }}>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--color-neutral-900)', wordBreak: 'break-word', lineHeight: 1.3 }}>
                           {item.name}
                         </div>
-                        <div style={{ fontSize: '11px', color: 'var(--color-neutral-500)' }}>
+                        <div style={{ fontSize: '11px', color: 'var(--color-neutral-500)', marginTop: '2px' }}>
                           {item.qty} units sold
                         </div>
                       </div>
                     </div>
 
-                    <span style={{ fontWeight: 800, color: 'var(--color-primary-800)', fontSize: '14px' }}>
+                    <span style={{ fontWeight: 800, color: 'var(--color-primary-800)', fontSize: '14px', flexShrink: 0 }}>
                       ₹{item.revenue.toLocaleString('en-IN')}
                     </span>
                   </div>

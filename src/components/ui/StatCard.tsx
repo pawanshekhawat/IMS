@@ -35,12 +35,12 @@ export const StatCard: React.FC<StatCardProps> = ({
   const c = getIconBackground();
 
   return (
-    <div className="card" style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-neutral-600)' }}>
+    <div className="card kpi-stat-card" style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: '12px', minWidth: 0 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+        <span className="kpi-stat-label" style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-neutral-600)', minWidth: 0 }}>
           {label}
         </span>
-        <div style={{
+        <div className="kpi-stat-icon" style={{
           width: '38px',
           height: '38px',
           borderRadius: '50%',
@@ -49,17 +49,18 @@ export const StatCard: React.FC<StatCardProps> = ({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
+          flexShrink: 0,
         }}>
           {icon}
         </div>
       </div>
 
-      <div>
-        <div style={{ fontSize: '24px', fontWeight: 800, color: 'var(--color-neutral-900)', letterSpacing: '-0.02em' }}>
+      <div style={{ minWidth: 0 }}>
+        <div className="kpi-stat-value" style={{ fontSize: '24px', fontWeight: 800, color: 'var(--color-neutral-900)', letterSpacing: '-0.02em', wordBreak: 'break-word' }}>
           {value}
         </div>
         {(subtext || trend) && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '4px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '4px', flexWrap: 'wrap' }}>
             {trend && (
               <span style={{
                 fontSize: '12px',
@@ -70,7 +71,7 @@ export const StatCard: React.FC<StatCardProps> = ({
               </span>
             )}
             {subtext && (
-              <span style={{ fontSize: '12px', color: 'var(--color-neutral-500)' }}>
+              <span className="kpi-stat-subtext" style={{ fontSize: '12px', color: 'var(--color-neutral-500)', lineHeight: 1.3 }}>
                 {subtext}
               </span>
             )}

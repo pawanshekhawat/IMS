@@ -16,6 +16,7 @@ interface HeaderProps {
   outOfStockCount?: number;
   onAlertClick?: () => void;
   onOutOfStockClick?: () => void;
+  hideQuickActionOnMobile?: boolean;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -28,6 +29,7 @@ export const Header: React.FC<HeaderProps> = ({
   outOfStockCount,
   onAlertClick,
   onOutOfStockClick,
+  hideQuickActionOnMobile = false,
 }) => {
   const navigate = useNavigate();
   const { isAdmin } = useAuth();
@@ -239,7 +241,7 @@ export const Header: React.FC<HeaderProps> = ({
 
         {/* Main CTA with white plus icon */}
         {onQuickAction && (
-          <div style={{ flexShrink: 0 }}>
+          <div className={hideQuickActionOnMobile ? 'mobile-hide-nav' : undefined} style={{ flexShrink: 0 }}>
             <Button
               variant="primary"
               size="md"

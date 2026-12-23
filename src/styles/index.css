@@ -603,11 +603,113 @@ p, label {
     padding-left: 14px !important;
     padding-right: 14px !important;
   }
+
+  .app-scroll {
+    padding-bottom: calc(74px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+
+  .mobile-hide-nav {
+    display: none !important;
+  }
+
+  .mobile-bottom-nav {
+    display: grid !important;
+    grid-template-columns: repeat(4, 1fr);
+    align-items: center;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: calc(64px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    background-color: #FFFFFF;
+    border-top: 1px solid var(--color-neutral-300);
+    box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.08);
+    z-index: 45;
+  }
+
+  .kpi-cards-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 10px !important;
+  }
+
+  .kpi-stat-card {
+    padding: 12px 13px !important;
+    gap: 8px !important;
+  }
+
+  .kpi-stat-label {
+    font-size: 11.5px !important;
+    line-height: 1.25;
+  }
+
+  .kpi-stat-icon {
+    width: 30px !important;
+    height: 30px !important;
+  }
+
+  .kpi-stat-icon svg {
+    width: 15px;
+    height: 15px;
+  }
+
+  .kpi-stat-value {
+    font-size: 17.5px !important;
+    line-height: 1.2;
+  }
+
+  .kpi-stat-subtext {
+    font-size: 10.5px !important;
+    line-height: 1.25;
+  }
+
+  .responsive-two-col,
+  .responsive-three-col,
+  .responsive-auto-grid,
+  .responsive-builder-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 14px !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+}
+
+.mobile-bottom-nav {
+  display: none;
+}
+
+.mobile-bottom-nav-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 100%;
+  text-decoration: none;
+  color: var(--color-neutral-600);
+  font-size: 11px;
+  font-weight: 600;
+  transition: color 0.15s ease;
+}
+
+.mobile-bottom-nav-item.active {
+  color: var(--color-primary-800);
+  font-weight: 800;
+}
+
+.mobile-bottom-nav-item.active svg {
+  stroke: var(--color-primary-800);
 }
 
 @media (max-width: 540px) {
   .app-header-clock {
     display: none !important;
+  }
+}
+
+@media (max-width: 480px) {
+  .other-hub-grid {
+    grid-template-columns: 1fr !important;
   }
 }
 

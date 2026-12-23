@@ -43,13 +43,20 @@ export const Sidebar: React.FC<SidebarProps> = ({ onNewSaleClick: _onNewSaleClic
     };
   }, []);
 
-  const allNavItems = [
+  const allNavItems: {
+    label: string;
+    path: string;
+    icon: React.ComponentType<{ size?: number; color?: string; strokeWidth?: number }>;
+    roles: string[];
+    hideOnMobile?: boolean;
+  }[] = [
     { label: 'Dashboard', path: '/', icon: LayoutDashboard, roles: ['admin'] },
     { 
       label: 'Billing & Sales', 
       path: '/sales', 
       icon: Receipt,
-      roles: ['admin', 'staff']
+      roles: ['admin', 'staff'],
+      hideOnMobile: true,
     },
     { label: 'Quotations / Estimates', path: '/quotations', icon: FileText, roles: ['admin'] },
     { label: 'Products', path: '/products', icon: Package, roles: ['admin', 'staff'] },
@@ -62,7 +69,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onNewSaleClick: _onNewSaleClic
     { label: 'Suppliers', path: '/suppliers', icon: Truck, roles: ['admin'] },
     { label: 'Expenses', path: '/expenses', icon: ReceiptText, roles: ['admin'] },
     { label: 'Reports', path: '/reports', icon: BarChart3, roles: ['admin'] },
-    { label: 'GST Reports (GSTR-1 & 3B)', path: '/gst-reports', icon: FileSpreadsheet, roles: ['admin'] },
+    { label: 'GST Reports (GSTR-1 & 3B)', path: '/gst-reports', icon: FileSpreadsheet, roles: ['admin'], hideOnMobile: true },
     { label: 'App Updates', path: '/updates', icon: RefreshCw, roles: ['admin', 'staff'] },
     { label: 'Settings', path: '/settings', icon: Settings, roles: ['admin'] },
   ];
@@ -143,6 +150,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onNewSaleClick: _onNewSaleClic
             <NavLink
               key={item.path}
               to={item.path}
+              className={item.hideOnMobile ? 'mobile-hide-nav' : undefined}
               onClick={() => setMobileOpen(false)}
               style={({ isActive }) => ({
                 display: 'flex',

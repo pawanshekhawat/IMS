@@ -516,7 +516,7 @@ export const Settings: React.FC = () => {
           subtitle="This information appears on your printed A4 Tax Invoices and 80mm thermal POS receipts"
         >
           <form onSubmit={handleSaveStoreProfile} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+            <div className="responsive-two-col" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
               <Input
                 label="Showroom / Business Name"
                 value={storeInfo.name}
@@ -531,7 +531,7 @@ export const Settings: React.FC = () => {
               />
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '16px' }}>
+            <div className="responsive-three-col" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '16px' }}>
               <Input
                 label="GSTIN Number"
                 value={storeInfo.gstin}
@@ -576,11 +576,14 @@ export const Settings: React.FC = () => {
           subtitle="Customize the owner / administrator display name and update the master login password"
         >
           <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-            <div style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))',
-              gap: '20px',
-            }}>
+            <div
+              className="responsive-auto-grid"
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))',
+                gap: '20px',
+              }}
+            >
               {/* Box 1: Owner / Admin Display Name */}
               <div style={{
                 padding: '18px 20px',

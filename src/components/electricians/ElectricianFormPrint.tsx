@@ -9,14 +9,20 @@ interface ElectricianFormPrintProps {
 
 export const ElectricianFormPrint: React.FC<ElectricianFormPrintProps> = ({ electricians }) => {
   const [selectedElecId, setSelectedElecId] = useState<string>('');
-  const [rowCount, setRowCount] = useState<number>(12);
+  const [meetingDate, setMeetingDate] = useState<string>('');
 
   const selectedElec = electricians.find(e => e.id === selectedElecId) || null;
 
   const storeProfile = (() => {
     try {
       const raw = localStorage.getItem('store_profile');
-      if (raw) return JSON.parse(raw);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed.address && (parsed.address.includes('Dehradun') || parsed.address.includes('Rajpur Road'))) {
+          parsed.address = 'Shivam Heights, Ramlila Maidan, Tilak Nagar, Sikar, Rajasthan 332001';
+        }
+        return parsed;
+      }
     } catch {
       // ignore
     }
@@ -24,9 +30,26 @@ export const ElectricianFormPrint: React.FC<ElectricianFormPrintProps> = ({ elec
       name: 'GARHWAL LIGHTS',
       tagline: 'Architectural & Decorative Lighting Showroom',
       address: 'Shivam Heights, Ramlila Maidan, Tilak Nagar, Sikar, Rajasthan 332001',
+      gstin: '05AAACG1234F1Z8',
       phone: '+91 98970 12345',
     };
   })();
+
+  const cleanStoreName =
+    (storeProfile.name || 'GARHWAL LIGHTS')
+      .replace(/\s*-\s*Retail\s*&\s*Showroom/gi, '')
+      .replace(/\s*-\s*Retail\s*Showroom/gi, '')
+      .replace(/\s*Retail\s*&\s*Showroom/gi, '')
+      .replace(/\s*Retail\s*Showroom/gi, '')
+      .trim() || 'GARHWAL LIGHTS';
+
+  const formattedMeetingDate = meetingDate
+    ? new Date(`${meetingDate}T00:00:00`).toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+      })
+    : '_____ / _____ / 20____';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
@@ -50,7 +73,7 @@ export const ElectricianFormPrint: React.FC<ElectricianFormPrintProps> = ({ elec
             Printable Electrician Site &amp; Requirement Form (1-Page A4)
           </div>
           <div style={{ fontSize: '12px', color: '#64748B' }}>
-            Print blank A4 copies to hand out to electricians for writing personal details, site info &amp; lighting requirements.
+            Print blank A4 copies to hand out to electricians for writing personal details, sites, addresses &amp; requirements.
           </div>
         </div>
 
@@ -75,22 +98,22 @@ export const ElectricianFormPrint: React.FC<ElectricianFormPrintProps> = ({ elec
             ))}
           </select>
 
-          <select
-            value={rowCount}
-            onChange={(e) => setRowCount(Number(e.target.value))}
-            style={{
-              padding: '7px 10px',
-              borderRadius: '8px',
-              border: '1px solid #CBD5E1',
-              fontSize: '12.5px',
-              fontWeight: 600,
-              backgroundColor: '#F8FAFC',
-            }}
-          >
-            <option value={10}>10 Requirement Rows</option>
-            <option value={12}>12 Requirement Rows</option>
-            <option value={14}>14 Requirement Rows</option>
-          </select>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: '#334155' }}>
+            <span>Meeting Date:</span>
+            <input
+              type="date"
+              value={meetingDate}
+              onChange={(e) => setMeetingDate(e.target.value)}
+              style={{
+                padding: '6px 10px',
+                borderRadius: '8px',
+                border: '1px solid #CBD5E1',
+                fontSize: '12px',
+                fontWeight: 600,
+                backgroundColor: '#F8FAFC',
+              }}
+            />
+          </label>
 
           <Button
             variant="tertiary"
@@ -112,55 +135,64 @@ export const ElectricianFormPrint: React.FC<ElectricianFormPrintProps> = ({ elec
             backgroundColor: '#FFFFFF',
             border: '1.5px solid #064D3D',
             borderRadius: '10px',
-            padding: '18px 22px',
+            padding: '16px 20px',
             color: '#0F172A',
           }}
         >
-          {/* Header */}
+          {/* Centered Large Logo */}
+          <div style={{ textAlign: 'center', marginBottom: '8px' }}>
+            <img
+              src="/garhwal-lights-logo-landscape-trns.png"
+              alt="Garhwal Lights"
+              style={{
+                height: '86px',
+                maxWidth: '330px',
+                objectFit: 'contain',
+                display: 'inline-block',
+              }}
+            />
+          </div>
+
+          {/* Below Logo: Showroom Info (Name, GST, Address) on Left & Meeting Date + M. No. on Right */}
           <div style={{
             display: 'flex',
             justifyContent: 'space-between',
-            alignItems: 'center',
-            borderBottom: '2px solid #064D3D',
-            paddingBottom: '8px',
+            alignItems: 'flex-start',
+            gap: '14px',
+            border: '1.5px solid #064D3D',
+            borderRadius: '6px',
+            padding: '9px 12px',
             marginBottom: '10px',
+            backgroundColor: '#F8FAFC',
           }}>
-            <div>
-              <img
-                src="/garhwal-lights-logo-landscape-trns.png"
-                alt="Garhwal Lights"
-                style={{ height: '54px', maxWidth: '220px', objectFit: 'contain', display: 'block', marginBottom: '2px' }}
-              />
-              <div style={{ fontSize: '10.5px', color: '#475569' }}>
-                {storeProfile.address || 'Shivam Heights, Sikar, Rajasthan'} • Ph: {storeProfile.phone || '+91 98970 12345'}
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: '14px', fontWeight: 900, color: '#064D3D', letterSpacing: '0.03em', textTransform: 'uppercase' }}>
+                {cleanStoreName}
+              </div>
+              <div style={{ fontSize: '11px', color: '#334155', marginTop: '2px', lineHeight: 1.35 }}>
+                <strong>Address:</strong> {storeProfile.address || 'Shivam Heights, Ramlila Maidan, Tilak Nagar, Sikar, Rajasthan 332001'}
+              </div>
+              <div style={{ fontSize: '11px', color: '#334155', marginTop: '2px' }}>
+                <strong>GSTIN:</strong> {storeProfile.gstin || '05AAACG1234F1Z8'}
               </div>
             </div>
-            <div style={{ textAlign: 'right' }}>
-              <div style={{
-                display: 'inline-block',
-                backgroundColor: '#064D3D',
-                color: '#FFFFFF',
-                padding: '4px 10px',
-                borderRadius: '4px',
-                fontSize: '11.5px',
-                fontWeight: 800,
-                letterSpacing: '0.04em',
-                textTransform: 'uppercase',
-              }}>
-                Electrician Site &amp; Requirement Form
+
+            <div style={{ textAlign: 'right', flexShrink: 0, fontSize: '11.5px', lineHeight: 1.6 }}>
+              <div style={{ fontWeight: 700, color: '#0F172A' }}>
+                Meeting Date: <span style={{ fontWeight: 700 }}>{formattedMeetingDate}</span>
               </div>
-              <div style={{ fontSize: '11px', color: '#334155', marginTop: '6px', fontWeight: 600 }}>
-                Date: _____ / _____ / 20____
+              <div style={{ fontWeight: 700, color: '#334155' }}>
+                M. No.: {storeProfile.phone || '+91 98970 12345'}
               </div>
             </div>
           </div>
 
-          {/* Section 1: Electrician Personal Details */}
+          {/* Section 1: Electrician Personal Details (Kept as is) */}
           <div style={{
             border: '1px solid #94A3B8',
             borderRadius: '6px',
             padding: '8px 12px',
-            marginBottom: '9px',
+            marginBottom: '10px',
           }}>
             <div style={{ fontSize: '11px', fontWeight: 800, textTransform: 'uppercase', color: '#064D3D', marginBottom: '6px', letterSpacing: '0.04em' }}>
               1. Electrician Personal Details
@@ -193,78 +225,35 @@ export const ElectricianFormPrint: React.FC<ElectricianFormPrintProps> = ({ elec
             </div>
           </div>
 
-          {/* Section 2: Site & Client Details */}
-          <div style={{
-            border: '1px solid #94A3B8',
-            borderRadius: '6px',
-            padding: '8px 12px',
-            marginBottom: '9px',
-          }}>
-            <div style={{ fontSize: '11px', fontWeight: 800, textTransform: 'uppercase', color: '#064D3D', marginBottom: '6px', letterSpacing: '0.04em' }}>
-              2. Site &amp; Client Information
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 0.9fr', gap: '10px', fontSize: '11.5px' }}>
-              <div>
-                <span style={{ fontWeight: 700, color: '#475569' }}>Site / Project Name:</span>
-                <div style={{ borderBottom: '1px solid #64748B', minHeight: '20px' }} />
-              </div>
-              <div>
-                <span style={{ fontWeight: 700, color: '#475569' }}>Client / Owner Name:</span>
-                <div style={{ borderBottom: '1px solid #64748B', minHeight: '20px' }} />
-              </div>
-              <div>
-                <span style={{ fontWeight: 700, color: '#475569' }}>Client Mobile No.:</span>
-                <div style={{ borderBottom: '1px solid #64748B', minHeight: '20px' }} />
-              </div>
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '10px', marginTop: '7px', fontSize: '11.5px' }}>
-              <div>
-                <span style={{ fontWeight: 700, color: '#475569' }}>Complete Site Address / Location:</span>
-                <div style={{ borderBottom: '1px solid #64748B', minHeight: '20px' }} />
-              </div>
-              <div>
-                <span style={{ fontWeight: 700, color: '#475569' }}>Material Required By Date:</span>
-                <div style={{ borderBottom: '1px solid #64748B', minHeight: '20px' }} />
-              </div>
-            </div>
-          </div>
-
-          {/* Section 3: Site Material / Lighting Requirements Table */}
+          {/* Section 2: Site & Client Requirements Table (10 Rows by Default) */}
           <div style={{ marginBottom: '10px' }}>
-            <div style={{ fontSize: '11px', fontWeight: 800, textTransform: 'uppercase', color: '#064D3D', marginBottom: '5px', letterSpacing: '0.04em' }}>
-              3. Site Material &amp; Lighting Requirements
-            </div>
             <table className="print-items-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '11px' }}>
               <thead>
                 <tr style={{ backgroundColor: '#E2ECE6' }}>
-                  <th style={{ border: '1px solid #64748B', padding: '5px 6px', width: '32px', textAlign: 'center' }}>Sr.</th>
-                  <th style={{ border: '1px solid #64748B', padding: '5px 6px', textAlign: 'left' }}>Item / Product Description</th>
-                  <th style={{ border: '1px solid #64748B', padding: '5px 6px', width: '140px', textAlign: 'left' }}>Watt / Color / Size</th>
-                  <th style={{ border: '1px solid #64748B', padding: '5px 6px', width: '58px', textAlign: 'center' }}>Qty</th>
-                  <th style={{ border: '1px solid #64748B', padding: '5px 6px', width: '68px', textAlign: 'center' }}>Confirmed</th>
-                  <th style={{ border: '1px solid #64748B', padding: '5px 6px', width: '120px', textAlign: 'left' }}>Remarks</th>
+                  <th style={{ border: '1px solid #475569', padding: '6px 6px', width: '36px', textAlign: 'center', fontWeight: 800 }}>Sr.</th>
+                  <th style={{ border: '1px solid #475569', padding: '6px 8px', width: '25%', textAlign: 'left', fontWeight: 800 }}>Site &amp; Client Info.</th>
+                  <th style={{ border: '1px solid #475569', padding: '6px 8px', width: '24%', textAlign: 'left', fontWeight: 800 }}>Address</th>
+                  <th style={{ border: '1px solid #475569', padding: '6px 8px', width: '35%', textAlign: 'left', fontWeight: 800 }}>Req.</th>
+                  <th style={{ border: '1px solid #475569', padding: '6px 8px', textAlign: 'center', fontWeight: 800 }}>Date</th>
                 </tr>
               </thead>
               <tbody>
-                {Array.from({ length: rowCount }).map((_, idx) => (
+                {Array.from({ length: 10 }).map((_, idx) => (
                   <tr key={idx}>
-                    <td style={{ border: '1px solid #94A3B8', padding: '4px 6px', textAlign: 'center', height: '23px', color: '#64748B' }}>
+                    <td style={{ border: '1px solid #64748B', padding: '4px 6px', textAlign: 'center', height: '44px', color: '#475569', fontWeight: 700 }}>
                       {idx + 1}
                     </td>
-                    <td style={{ border: '1px solid #94A3B8', padding: '4px 6px' }} />
-                    <td style={{ border: '1px solid #94A3B8', padding: '4px 6px' }} />
-                    <td style={{ border: '1px solid #94A3B8', padding: '4px 6px' }} />
-                    <td style={{ border: '1px solid #94A3B8', padding: '4px 6px', textAlign: 'center', color: '#94A3B8', fontSize: '10px' }}>
-                      [ ] Yes
-                    </td>
-                    <td style={{ border: '1px solid #94A3B8', padding: '4px 6px' }} />
+                    <td style={{ border: '1px solid #64748B', padding: '4px 6px' }} />
+                    <td style={{ border: '1px solid #64748B', padding: '4px 6px' }} />
+                    <td style={{ border: '1px solid #64748B', padding: '4px 6px' }} />
+                    <td style={{ border: '1px solid #64748B', padding: '4px 6px' }} />
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
 
-          {/* Section 4: Electrician Signature Only */}
+          {/* Signature */}
           <div className="print-avoid-break" style={{
             display: 'flex',
             justifyContent: 'flex-end',

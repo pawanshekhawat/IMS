@@ -47,6 +47,7 @@ export const Dashboard: React.FC = () => {
         title="Showroom Overview"
         subtitle="Garhwal Lights • Live Retail & Stock Dashboard"
         quickActionLabel="New Bill"
+        hideQuickActionOnMobile={true}
         onQuickAction={() => navigate('/sales')}
         lowStockCount={stats?.lowStockCount || 0}
         outOfStockCount={stats?.outOfStockCount || 0}
@@ -56,11 +57,14 @@ export const Dashboard: React.FC = () => {
 
       <div style={{ padding: '28px', display: 'flex', flexDirection: 'column', gap: '28px' }}>
         {/* KPI Stat Cards Grid */}
-        <div style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
-          gap: '20px',
-        }}>
+        <div
+          className="kpi-cards-grid"
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+            gap: '20px',
+          }}
+        >
           <StatCard
             label="Total Inventory Value"
             value={`₹${(stats?.totalInventoryValue || 0).toLocaleString('en-IN')}`}
@@ -120,14 +124,16 @@ export const Dashboard: React.FC = () => {
             </span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-            <Button
-              variant="tertiary"
-              size="sm"
-              icon={<Receipt size={15} />}
-              onClick={() => navigate('/sales')}
-            >
-              Start Billing (POS)
-            </Button>
+            <div className="mobile-hide-nav">
+              <Button
+                variant="tertiary"
+                size="sm"
+                icon={<Receipt size={15} />}
+                onClick={() => navigate('/sales')}
+              >
+                Start Billing (POS)
+              </Button>
+            </div>
             <Button
               variant="secondary"
               size="sm"
@@ -156,7 +162,7 @@ export const Dashboard: React.FC = () => {
         </div>
 
         {/* 2 Columns: Low Stock Alerts & Recent Sales */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '24px' }}>
+        <div className="responsive-two-col" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '24px' }}>
           {/* Low Stock Watchlist */}
           <Card
             title="⚠️ Stock Attention Needed"
@@ -190,17 +196,18 @@ export const Dashboard: React.FC = () => {
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
+                      gap: '10px',
                     }}
                   >
-                    <div>
-                      <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--color-neutral-900)' }}>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--color-neutral-900)', wordBreak: 'break-word' }}>
                         {p.name}
                       </div>
                       <div style={{ fontSize: '11px', color: 'var(--color-neutral-500)', marginTop: '2px' }}>
                         SKU: {p.sku} • Supplier: {p.supplierName || 'Wholesale'}
                       </div>
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0 }}>
                       <div style={{ textAlign: 'right' }}>
                         <span style={{
                           fontSize: '14px',
@@ -242,7 +249,7 @@ export const Dashboard: React.FC = () => {
                 size="sm"
                 icon={<ArrowRight size={14} />}
                 iconPosition="right"
-                onClick={() => navigate('/sales')}
+                onClick={() => navigate('/sales?tab=history')}
               >
                 Show All
               </Button>
@@ -265,11 +272,12 @@ export const Dashboard: React.FC = () => {
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
+                      gap: '10px',
                     }}
                   >
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <span style={{ fontSize: '13px', fontWeight: 800, color: 'var(--color-neutral-900)' }}>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: '13px', fontWeight: 800, color: 'var(--color-neutral-900)', wordBreak: 'break-word' }}>
                           {sale.customerName}
                         </span>
                         <Badge variant="primary" size="sm">
@@ -280,7 +288,7 @@ export const Dashboard: React.FC = () => {
                         {sale.invoiceNumber} • {sale.items.length} items
                       </div>
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0 }}>
                       <span style={{ fontSize: '15px', fontWeight: 800, color: 'var(--color-primary-800)' }}>
                         ₹{sale.grandTotal.toLocaleString('en-IN')}
                       </span>

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { 
   Search, 
   Plus, 
@@ -39,7 +39,14 @@ import { useAuth } from '../context/AuthContext';
 export const SalesBilling: React.FC = () => {
   const { isAdmin } = useAuth();
   const location = useLocation();
-  const [activeTab, setActiveTab] = useState<'pos' | 'history' | 'pending'>('pos');
+  const [searchParams] = useSearchParams();
+  const [activeTab, setActiveTab] = useState<'pos' | 'history' | 'pending'>(() => {
+    const t = new URLSearchParams(window.location.search).get('tab');
+    if (t === 'pending') return 'pending';
+    if (t === 'history') return 'history';
+    if (typeof window !== 'undefined' && window.innerWidth <= 960) return 'history';
+    return 'pos';
+  });
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [salesHistory, setSalesHistory] = useState<Sale[]>([]);
@@ -127,6 +134,15 @@ export const SalesBilling: React.FC = () => {
   useEffect(() => {
     loadData();
   }, []);
+
+  useEffect(() => {
+    const tabParam = searchParams.get('tab');
+    if (tabParam === 'pending') {
+      setActiveTab('pending');
+    } else if (tabParam === 'history') {
+      setActiveTab('history');
+    }
+  }, [searchParams]);
 
   // Support converting a Quotation into a POS Bill
   useEffect(() => {
@@ -680,10 +696,28 @@ export const SalesBilling: React.FC = () => {
   return (
     <>
       <Header
-        title="Billing & Sales (POS)"
-        subtitle="Fast showroom billing, barcode checkout, and instant GST invoice printing"
-        quickActionLabel={activeTab === 'pos' ? 'Pending Dues & Khata' : 'Back to POS'}
-        onQuickAction={() => setActiveTab(activeTab === 'pos' ? 'pending' : 'pos')}
+        title={activeTab === 'pos' ? 'Billing & Sales (POS)' : 'Bills & Invoices Created'}
+        subtitle={
+          activeTab === 'pos'
+            ? 'Fast showroom billing, barcode checkout, and instant GST invoice printing'
+            : 'View created invoices, print bills, WhatsApp receipts & track pending dues'
+        }
+        quickActionLabel={
+          activeTab === 'pos'
+            ? 'Pending Dues & Khata'
+            : typeof window !== 'undefined' && window.innerWidth <= 960
+            ? activeTab === 'pending'
+              ? 'All Created Bills'
+              : 'Pending Dues'
+            : 'Back to POS'
+        }
+        onQuickAction={() => {
+          if (typeof window !== 'undefined' && window.innerWidth <= 960) {
+            setActiveTab(activeTab === 'pending' ? 'history' : 'pending');
+          } else {
+            setActiveTab(activeTab === 'pos' ? 'pending' : 'pos');
+          }
+        }}
       />
 
       {/* Mode Switcher Tabs */}
@@ -691,9 +725,11 @@ export const SalesBilling: React.FC = () => {
         padding: '16px 28px 0 28px',
         display: 'flex',
         alignItems: 'center',
-        gap: '12px',
+        flexWrap: 'wrap',
+        gap: '10px',
       }}>
         <button
+          className="mobile-hide-nav"
           onClick={() => setActiveTab('pos')}
           style={{
             padding: '8px 20px',
@@ -774,15 +810,18 @@ export const SalesBilling: React.FC = () => {
 
       {activeTab === 'pos' ? (
         /* POS 2-Column Layout */
-        <div style={{
-          padding: '20px 28px',
-          display: 'grid',
-          gridTemplateColumns: '1fr 400px',
-          gap: '24px',
-          flex: 1,
-          overflow: 'hidden',
-          height: 'calc(100vh - 160px)',
-        }}>
+        <div
+          className="mobile-hide-nav responsive-builder-grid"
+          style={{
+            padding: '20px 28px',
+            display: 'grid',
+            gridTemplateColumns: '1fr 400px',
+            gap: '24px',
+            flex: 1,
+            overflow: 'hidden',
+            height: 'calc(100vh - 160px)',
+          }}
+        >
           {/* Left Column: Product Selection Grid */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', overflow: 'hidden' }}>
             {/* Separate Billing Mode Selector (GST vs Without GST) */}
@@ -1265,11 +1304,14 @@ export const SalesBilling: React.FC = () => {
         /* Pending & Partial Dues (Khata Tracker) View */
         <div style={{ padding: '24px 28px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
           {/* Top KPI Cards */}
-          <div style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))',
-            gap: '16px',
-          }}>
+          <div
+            className="kpi-cards-grid"
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))',
+              gap: '16px',
+            }}
+          >
             {/* Total Balance Due Card */}
             <div style={{
               background: 'linear-gradient(135deg, #FEF2F2 0%, #FFFFFF 100%)',

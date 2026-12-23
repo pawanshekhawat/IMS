@@ -541,15 +541,18 @@ export const Quotations: React.FC = () => {
       </div>
 
       {activeTab === 'builder' ? (
-        <div style={{
-          padding: '20px 28px',
-          display: 'grid',
-          gridTemplateColumns: '1fr 520px',
-          gap: '22px',
-          flex: 1,
-          overflow: 'hidden',
-          height: 'calc(100vh - 154px)',
-        }}>
+        <div
+          className="responsive-builder-grid"
+          style={{
+            padding: '20px 28px',
+            display: 'grid',
+            gridTemplateColumns: '1fr 520px',
+            gap: '22px',
+            flex: 1,
+            overflow: 'hidden',
+            height: 'calc(100vh - 154px)',
+          }}
+        >
           {/* LEFT: Catalog Picker + Custom Item Entry */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', overflow: 'hidden' }}>
             {/* Search & Catalog Scope */}
