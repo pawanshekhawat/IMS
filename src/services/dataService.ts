@@ -17,7 +17,8 @@ import type {
   WhatsAppTemplate,
   StaffMember,
   StaffAttendance,
-  StaffSalaryPayment
+  StaffSalaryPayment,
+  ManagedSite
 } from '../types';
 
 export type CacheEntity = 
@@ -31,6 +32,7 @@ export type CacheEntity =
   | 'quotations'
   | 'electricians'
   | 'electricianSites'
+  | 'managedSites'
   | 'whatsappTemplates'
   | 'staffMembers'
   | 'staffAttendance'
@@ -104,6 +106,12 @@ export interface IDataService {
   updateElectricianSite(id: string, updates: Partial<ElectricianSite>): Promise<ElectricianSite>;
   deleteElectricianSite(id: string): Promise<void>;
 
+  // Standalone Site Management (Admin Only)
+  getManagedSites(forceRefresh?: boolean): Promise<ManagedSite[]>;
+  createManagedSite(data: Omit<ManagedSite, 'id' | 'createdAt'>): Promise<ManagedSite>;
+  updateManagedSite(id: string, updates: Partial<ManagedSite>): Promise<ManagedSite>;
+  deleteManagedSite(id: string): Promise<void>;
+
   // WhatsApp Message Templates
   getWhatsAppTemplates(forceRefresh?: boolean): Promise<WhatsAppTemplate[]>;
   createWhatsAppTemplate(data: Omit<WhatsAppTemplate, 'id' | 'createdAt'>): Promise<WhatsAppTemplate>;
@@ -162,6 +170,7 @@ interface MemoryCache {
   quotations: Quotation[] | null;
   electricians: Electrician[] | null;
   electricianSites: ElectricianSite[] | null;
+  managedSites: ManagedSite[] | null;
   whatsappTemplates: WhatsAppTemplate[] | null;
   staffMembers: StaffMember[] | null;
   staffAttendance: StaffAttendance[] | null;
@@ -184,6 +193,7 @@ class SupabaseDataServiceImpl implements IDataService {
     quotations: null,
     electricians: null,
     electricianSites: null,
+    managedSites: null,
     whatsappTemplates: null,
     staffMembers: null,
     staffAttendance: null,
@@ -205,6 +215,7 @@ class SupabaseDataServiceImpl implements IDataService {
         quotations: null,
         electricians: null,
         electricianSites: null,
+        managedSites: null,
         whatsappTemplates: null,
         staffMembers: null,
         staffAttendance: null,
@@ -2094,6 +2105,85 @@ class SupabaseDataServiceImpl implements IDataService {
       'DELETE',
       'Electrician Site',
       deletedSite ? `${deletedSite.siteName} (${deletedSite.electricianName})` : id
+    );
+  }
+
+  // ==========================================
+  // STANDALONE SITE MANAGEMENT (msite_ in store_profile)
+  // ==========================================
+  async getManagedSites(forceRefresh = false): Promise<ManagedSite[]> {
+    this.ensureAdminRole('view sites');
+    if (!forceRefresh && this.cache.managedSites !== null) {
+      return [...this.cache.managedSites];
+    }
+    const list = await this.fetchProfileDocs<ManagedSite>('msite_');
+    this.cache.managedSites = list;
+    return [...list];
+  }
+
+  async createManagedSite(data: Omit<ManagedSite, 'id' | 'createdAt'>): Promise<ManagedSite> {
+    this.ensureAdminRole('add sites');
+    const item: ManagedSite = {
+      ...data,
+      id: `msite_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      createdAt: new Date().toISOString(),
+    };
+    if (this.cache.managedSites) {
+      this.cache.managedSites = [item, ...this.cache.managedSites];
+    }
+    const supabase = getRequiredSupabase();
+    const { error } = await supabase
+      .from('store_profile')
+      .insert(this.toProfileRow(item.id, item.siteName, item.clientName, item.clientPhone || '', item));
+    if (error) {
+      if (this.cache.managedSites) {
+        this.cache.managedSites = this.cache.managedSites.filter(s => s.id !== item.id);
+      }
+      throw new Error(`Failed to save site: ${error.message}`);
+    }
+    return item;
+  }
+
+  async updateManagedSite(id: string, updates: Partial<ManagedSite>): Promise<ManagedSite> {
+    this.ensureAdminRole('update sites');
+    const list = await this.getManagedSites();
+    const existing = list.find(s => s.id === id);
+    if (!existing) throw new Error('Site not found');
+    const updated: ManagedSite = { ...existing, ...updates, id: existing.id };
+    if (this.cache.managedSites) {
+      this.cache.managedSites = this.cache.managedSites.map(s => (s.id === id ? updated : s));
+    }
+    const supabase = getRequiredSupabase();
+    const { error } = await supabase
+      .from('store_profile')
+      .update(this.toProfileRow(updated.id, updated.siteName, updated.clientName, updated.clientPhone || '', updated))
+      .eq('id', id);
+    if (error) {
+      if (this.cache.managedSites) {
+        this.cache.managedSites = this.cache.managedSites.map(s => (s.id === id ? existing : s));
+      }
+      throw new Error(`Failed to update site: ${error.message}`);
+    }
+    return updated;
+  }
+
+  async deleteManagedSite(id: string): Promise<void> {
+    this.ensureAdminRole('delete sites');
+    const deletedSite = this.cache.managedSites?.find(s => s.id === id);
+    const prev = this.cache.managedSites;
+    if (this.cache.managedSites) {
+      this.cache.managedSites = this.cache.managedSites.filter(s => s.id !== id);
+    }
+    const supabase = getRequiredSupabase();
+    const { error } = await supabase.from('store_profile').delete().eq('id', id);
+    if (error) {
+      this.cache.managedSites = prev;
+      throw new Error(`Failed to delete site: ${error.message}`);
+    }
+    auditService.logActivity(
+      'DELETE',
+      'Site',
+      deletedSite ? `${deletedSite.siteName} (${deletedSite.clientName})` : id
     );
   }
 

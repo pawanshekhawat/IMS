@@ -18,6 +18,7 @@ import {
   UserCheck,
   RefreshCw,
   Wrench,
+  MapPin,
   BadgeIndianRupee,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -63,6 +64,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onNewSaleClick: _onNewSaleClic
     { label: 'Without GST Products', path: '/without-gst-products', icon: Layers, roles: ['admin'] },
     { label: 'Customers', path: '/customers', icon: Users, roles: ['admin', 'staff'] },
     { label: 'Electricians', path: '/electricians', icon: Wrench, roles: ['admin'] },
+    { label: 'Site Management', path: '/sites', icon: MapPin, roles: ['admin'] },
     { label: 'Staff & Attendance', path: '/staff', icon: BadgeIndianRupee, roles: ['admin'] },
     { label: 'Inventory', path: '/inventory', icon: Warehouse, roles: ['admin', 'staff'] },
     { label: 'Purchases', path: '/purchases', icon: ShoppingBag, roles: ['admin'] },

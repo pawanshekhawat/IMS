@@ -281,6 +281,21 @@ export interface ElectricianSite {
   createdAt: string;
 }
 
+export type ManagedSiteStatus = 'Upcoming' | 'In Progress' | 'Completed';
+
+export interface ManagedSite {
+  id: string;
+  siteName: string;
+  siteAddress?: string;
+  siteDate: string; // YYYY-MM-DD
+  clientName: string;
+  clientPhone?: string;
+  electricianPhone?: string;
+  status: ManagedSiteStatus;
+  notes?: string;
+  createdAt: string;
+}
+
 export type WhatsAppTemplateCategory = 'general' | 'welcome' | 'pending_payment' | 'electrician_group';
 
 export interface WhatsAppTemplate {

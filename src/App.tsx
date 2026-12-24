@@ -17,6 +17,7 @@ import { Expenses } from './pages/Expenses';
 import { Reports } from './pages/Reports';
 import { GstReports } from './pages/GstReports';
 import { Electricians } from './pages/Electricians';
+import { SiteManagement } from './pages/SiteManagement';
 import { StaffManagement } from './pages/StaffManagement';
 import { Settings } from './pages/Settings';
 import { DeveloperConsole } from './pages/DeveloperConsole';
@@ -120,6 +121,14 @@ export function App() {
                 element={
                   <ProtectedRoute requiredRole="admin">
                     <Electricians />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="sites"
+                element={
+                  <ProtectedRoute requiredRole="admin">
+                    <SiteManagement />
                   </ProtectedRoute>
                 }
               />
