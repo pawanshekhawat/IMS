@@ -16,7 +16,8 @@ import {
   Clock,
   User,
   ArrowUpDown,
-  MessageCircle
+  MessageCircle,
+  RotateCcw
 } from 'lucide-react';
 import { Header } from '../components/layout/Header';
 import { Button } from '../components/ui/Button';
@@ -30,6 +31,7 @@ import { SaleCheckoutModal } from '../crud/SaleCheckoutModal';
 import { InvoicePrintModal } from '../crud/InvoicePrintModal';
 import { DeleteRecordModal } from '../crud/DeleteRecordModal';
 import { InvoiceEditModal } from '../crud/InvoiceEditModal';
+import { InvoiceReturnModal } from '../crud/InvoiceReturnModal';
 import { ReceivePaymentModal } from '../crud/ReceivePaymentModal';
 import { CustomerDetailsModal } from '../crud/CustomerDetailsModal';
 import { WhatsAppComposeModal } from '../crud/WhatsAppComposeModal';
@@ -77,6 +79,7 @@ export const SalesBilling: React.FC = () => {
 
   // Invoice Edit & Payment Collection State
   const [saleForEdit, setSaleForEdit] = useState<Sale | null>(null);
+  const [saleForReturn, setSaleForReturn] = useState<Sale | null>(null);
   const [saleForReceivePayment, setSaleForReceivePayment] = useState<Sale | null>(null);
   const [customerForDetails, setCustomerForDetails] = useState<Customer | null>(null);
   const [saleForWhatsApp, setSaleForWhatsApp] = useState<Sale | null>(null);
@@ -353,11 +356,24 @@ export const SalesBilling: React.FC = () => {
     },
     {
       header: 'Items Billed',
-      accessor: (s) => (
-        <span style={{ fontSize: '12px', color: 'var(--color-neutral-700)' }}>
-          {s.items.length} items ({s.items.reduce((sum, i) => sum + i.quantity, 0)} units)
-        </span>
-      ),
+      accessor: (s) => {
+        const hasReturns = s.items.some(i => (i.returnedQuantity || 0) > 0) || (s.returnedAmount || 0) > 0;
+        const allReturned = s.items.length > 0 && s.items.every(i => i.quantity <= 0);
+        return (
+          <div>
+            <span style={{ fontSize: '12px', color: 'var(--color-neutral-700)' }}>
+              {s.items.length} items ({s.items.reduce((sum, i) => sum + i.quantity, 0)} units)
+            </span>
+            {hasReturns && (
+              <div style={{ marginTop: '3px' }}>
+                <Badge variant="danger" size="sm">
+                  {allReturned ? 'All Returned' : 'Return Deducted'}
+                </Badge>
+              </div>
+            )}
+          </div>
+        );
+      },
     },
     {
       header: 'Payment Mode',
@@ -412,7 +428,7 @@ export const SalesBilling: React.FC = () => {
     {
       header: 'Actions',
       accessor: (s) => (
-        <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '8px' }}>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <Button
             variant="outlined"
             size="sm"
@@ -421,6 +437,17 @@ export const SalesBilling: React.FC = () => {
           >
             Invoice
           </Button>
+          {s.items.some(i => i.quantity > 0) && (
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<RotateCcw size={13} />}
+              onClick={() => setSaleForReturn(s)}
+              title="Return Product (Add Stock Back & Minus From Bill)"
+            >
+              Return
+            </Button>
+          )}
           {isAdmin && (
             <Button
               variant="secondary"
@@ -1599,6 +1626,26 @@ export const SalesBilling: React.FC = () => {
         onClose={() => setSaleForPrint(null)}
         sale={saleForPrint}
         customers={customers}
+        onReturnProcessed={(updatedSale) => {
+          setSaleForPrint(updatedSale);
+          loadData();
+        }}
+      />
+
+      {/* Product Return Modal */}
+      <InvoiceReturnModal
+        isOpen={!!saleForReturn}
+        onClose={() => setSaleForReturn(null)}
+        sale={saleForReturn}
+        onReturnProcessed={(updatedSale) => {
+          setSaleForReturn(null);
+          loadData();
+          showNotice(
+            'Product Return Recorded',
+            `Returned stock added back to inventory and deducted from Invoice #${updatedSale.invoiceNumber}. Updated total: ₹${updatedSale.grandTotal.toLocaleString('en-IN')}.`,
+            'info'
+          );
+        }}
       />
 
       {/* Edit Invoice Modal */}

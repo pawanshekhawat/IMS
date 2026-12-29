@@ -56,6 +56,9 @@ export interface SaleItem {
   quantity: number;
   unit: string;
   total: number;
+  returnedQuantity?: number;
+  isReturned?: boolean;
+  returnedAt?: string;
 }
 
 export type PaymentMethod = 'Cash' | 'UPI' | 'Card' | 'Store Credit' | 'Split (Cash + UPI)';
@@ -78,6 +81,7 @@ export interface Sale {
   isNonGst?: boolean;
   discountAmount: number;
   grandTotal: number;
+  returnedAmount?: number;
   paidAmount?: number;
   pendingAmount?: number;
   cashAmount?: number;

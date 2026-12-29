@@ -64,6 +64,7 @@ export interface IDataService {
   getNextInvoiceNumber(isNonGst: boolean, date?: Date): Promise<string>;
   createSale(saleData: Omit<Sale, 'id' | 'createdAt' | 'invoiceNumber'> & { createdAt?: string; invoiceNumber?: string }): Promise<Sale>;
   updateSale(id: string, updates: Partial<Sale>, adjustStock?: boolean): Promise<Sale>;
+  returnSaleItems(saleId: string, returns: { itemIndex: number; returnQty: number }[], reason?: string): Promise<Sale>;
   deleteSale(id: string, restoreInventory?: boolean): Promise<void>;
   clearAllSales(restoreInventory?: boolean): Promise<number>;
 
@@ -1103,6 +1104,176 @@ class SupabaseDataServiceImpl implements IDataService {
       'Invoice',
       `#${updatedSale.invoiceNumber}`,
       `${updatedSale.customerName} • ₹${updatedSale.grandTotal.toLocaleString('en-IN')}`
+    );
+
+    return updatedSale;
+  }
+
+  async returnSaleItems(
+    saleId: string,
+    returns: { itemIndex: number; returnQty: number }[],
+    reason?: string
+  ): Promise<Sale> {
+    this.ensureAuthenticated();
+    rateLimiter.enforceLimit('return_sale_limit', 30, 60 * 1000, 'process product returns');
+
+    const oldSale = await this.getSaleById(saleId);
+    if (!oldSale) {
+      throw new Error(`Invoice with ID ${saleId} not found.`);
+    }
+
+    const validReturns = returns.filter(r => r.returnQty > 0);
+    if (validReturns.length === 0) {
+      throw new Error('Select at least 1 product quantity to return.');
+    }
+
+    const nowIso = new Date().toISOString();
+    const updatedItems = (oldSale.items || []).map(i => ({ ...i }));
+    const restoredSummary: string[] = [];
+
+    for (const req of validReturns) {
+      const target = updatedItems[req.itemIndex];
+      if (!target) continue;
+      if (req.returnQty > target.quantity) {
+        throw new Error(
+          `Cannot return ${req.returnQty} of "${target.productName}" (only ${target.quantity} remaining on bill).`
+        );
+      }
+
+      target.quantity = Math.round(((target.quantity - req.returnQty) + Number.EPSILON) * 100) / 100;
+      target.returnedQuantity = Math.round((((target.returnedQuantity || 0) + req.returnQty) + Number.EPSILON) * 100) / 100;
+      target.isReturned = target.quantity <= 0;
+      target.returnedAt = nowIso;
+      target.total = Math.round(((target.quantity * target.unitPrice) + Number.EPSILON) * 100) / 100;
+
+      await this.applyStockAdjustment(
+        target.productId,
+        req.returnQty,
+        'IN',
+        `Returned on Invoice #${oldSale.invoiceNumber}${reason ? ` (${reason})` : ''}`,
+        oldSale.id
+      );
+
+      restoredSummary.push(`${target.productName} (+${req.returnQty} ${target.unit})`);
+    }
+
+    // Recompute bill totals after subtracting returned items
+    const isNonGst = Boolean(oldSale.isNonGst);
+    const taxRate = isNonGst ? 0 : (oldSale.taxRate || 18);
+    const subtotal = Math.round(
+      (updatedItems.reduce((sum, i) => sum + i.quantity * i.unitPrice, 0) + Number.EPSILON) * 100
+    ) / 100;
+
+    const isIncluded =
+      !isNonGst &&
+      (oldSale.taxMode === 'included' ||
+        (!oldSale.taxMode && Math.abs(oldSale.grandTotal - (oldSale.subtotal - (oldSale.discountAmount || 0))) < 0.05));
+
+    let discountAmount = Math.min(oldSale.discountAmount || 0, subtotal);
+    let taxAmount = 0;
+    let grandTotal = 0;
+
+    if (isNonGst) {
+      taxAmount = 0;
+      grandTotal = Math.max(0, subtotal - discountAmount);
+    } else if (isIncluded) {
+      const netBase = Math.max(0, subtotal - discountAmount);
+      taxAmount = Math.round(((netBase * taxRate / (100 + taxRate)) + Number.EPSILON) * 100) / 100;
+      grandTotal = netBase;
+    } else {
+      taxAmount = Math.round(((subtotal * taxRate / 100) + Number.EPSILON) * 100) / 100;
+      discountAmount = Math.min(oldSale.discountAmount || 0, subtotal + taxAmount);
+      grandTotal = Math.max(0, subtotal + taxAmount - discountAmount);
+    }
+
+    grandTotal = Math.round((grandTotal + Number.EPSILON) * 100) / 100;
+    const deductedFromBill = Math.max(0, Math.round(((oldSale.grandTotal - grandTotal) + Number.EPSILON) * 100) / 100);
+    const returnedAmount = Math.round((((oldSale.returnedAmount || 0) + deductedFromBill) + Number.EPSILON) * 100) / 100;
+
+    const oldPaid =
+      oldSale.paidAmount !== undefined
+        ? oldSale.paidAmount
+        : (oldSale.paymentStatus === 'Pending' ? 0 : oldSale.grandTotal);
+    const oldPending =
+      oldSale.pendingAmount !== undefined
+        ? oldSale.pendingAmount
+        : (oldSale.paymentStatus === 'Pending' ? oldSale.grandTotal : 0);
+
+    const paidAmount = Math.min(oldPaid, grandTotal);
+    const pendingAmount = Math.max(0, Math.round(((grandTotal - paidAmount) + Number.EPSILON) * 100) / 100);
+    const paymentStatus: Sale['paymentStatus'] =
+      grandTotal <= 0 || paidAmount >= grandTotal
+        ? 'Paid'
+        : paidAmount > 0
+        ? 'Partial'
+        : 'Pending';
+
+    let cashAmount = oldSale.cashAmount;
+    let upiAmount = oldSale.upiAmount;
+    if (oldSale.paymentMethod === 'Split (Cash + UPI)' && oldPaid > 0 && paidAmount < oldPaid) {
+      const ratio = paidAmount / oldPaid;
+      cashAmount = Math.round((((oldSale.cashAmount || 0) * ratio) + Number.EPSILON) * 100) / 100;
+      upiAmount = Math.round(((paidAmount - cashAmount) + Number.EPSILON) * 100) / 100;
+    }
+
+    const updatedSale: Sale = {
+      ...oldSale,
+      items: updatedItems,
+      subtotal,
+      taxRate,
+      taxAmount,
+      taxMode: isNonGst ? undefined : (isIncluded ? 'included' : 'added'),
+      discountAmount,
+      grandTotal,
+      returnedAmount,
+      paidAmount,
+      pendingAmount,
+      cashAmount,
+      upiAmount,
+      paymentStatus,
+    };
+
+    const supabase = getRequiredSupabase();
+
+    if (updatedSale.customerId) {
+      const totalDelta = updatedSale.grandTotal - oldSale.grandTotal;
+      const pendingDelta = pendingAmount - oldPending;
+      if (totalDelta !== 0 || pendingDelta !== 0) {
+        try {
+          const cust = this.cache.customers?.find(c => c.id === updatedSale.customerId);
+          if (cust) {
+            await this.updateCustomer(cust.id, {
+              totalPurchases: Math.max(0, cust.totalPurchases + totalDelta),
+              outstandingBalance: Math.max(0, cust.outstandingBalance + pendingDelta),
+            });
+          }
+        } catch (e) {
+          console.warn('Failed to adjust customer balance on return', e);
+        }
+      }
+    }
+
+    if (this.cache.sales) {
+      this.cache.sales = this.cache.sales.map(s => (s.id === saleId ? updatedSale : s));
+    }
+
+    const { error } = await supabase
+      .from('sales')
+      .update(this.mapSaleToDb(updatedSale))
+      .eq('id', saleId);
+
+    if (error) {
+      if (this.cache.sales) {
+        this.cache.sales = this.cache.sales.map(s => (s.id === saleId ? oldSale : s));
+      }
+      throw new Error(`Failed to save return on invoice: ${error.message}`);
+    }
+
+    auditService.logActivity(
+      'STOCK_ADJUST',
+      'Invoice Return',
+      `#${updatedSale.invoiceNumber}`,
+      `${restoredSummary.join(', ')} • Bill deducted: -₹${deductedFromBill.toLocaleString('en-IN')}`
     );
 
     return updatedSale;
@@ -2559,6 +2730,7 @@ class SupabaseDataServiceImpl implements IDataService {
     let taxMode: 'included' | 'added' | undefined;
     let taxRate = 18;
     let isNonGst = typeof row.invoice_number === 'string' && row.invoice_number.startsWith('NG-');
+    let returnedAmount: number | undefined;
 
     if (row.notes && row.notes.includes('<!--PAYMENT_META:')) {
       try {
@@ -2574,6 +2746,7 @@ class SupabaseDataServiceImpl implements IDataService {
           if (meta.taxMode) taxMode = meta.taxMode;
           if (meta.taxRate !== undefined) taxRate = Number(meta.taxRate);
           if (meta.isNonGst !== undefined) isNonGst = Boolean(meta.isNonGst);
+          if (meta.returnedAmount !== undefined) returnedAmount = Number(meta.returnedAmount);
           cleanNotes = row.notes.replace(/<!--PAYMENT_META:.*?-->/, '').trim();
         }
       } catch (e) {
@@ -2621,6 +2794,7 @@ class SupabaseDataServiceImpl implements IDataService {
       isNonGst,
       discountAmount,
       grandTotal,
+      returnedAmount,
       paidAmount,
       pendingAmount,
       cashAmount,
@@ -2644,6 +2818,7 @@ class SupabaseDataServiceImpl implements IDataService {
     if (s.taxMode) paymentMeta.taxMode = s.taxMode;
     if (s.taxRate !== undefined) paymentMeta.taxRate = s.taxRate;
     if (s.isNonGst !== undefined) paymentMeta.isNonGst = s.isNonGst;
+    if (s.returnedAmount !== undefined && s.returnedAmount > 0) paymentMeta.returnedAmount = s.returnedAmount;
 
     if (Object.keys(paymentMeta).length > 0) {
       const metaTag = `<!--PAYMENT_META:${JSON.stringify(paymentMeta)}-->`;

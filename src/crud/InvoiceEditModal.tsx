@@ -483,7 +483,14 @@ export const InvoiceEditModal: React.FC<InvoiceEditModalProps> = ({
                     <tr key={idx} style={{ borderBottom: '1px solid var(--color-neutral-200)' }}>
                       <td style={{ padding: '8px 10px' }}>
                         <div style={{ fontWeight: 700, color: 'var(--color-neutral-900)' }}>{item.productName}</div>
-                        <div style={{ fontSize: '11px', color: 'var(--color-neutral-500)' }}>{item.sku}</div>
+                        <div style={{ fontSize: '11px', color: 'var(--color-neutral-500)' }}>
+                          {item.sku}
+                          {(item.returnedQuantity || 0) > 0 && (
+                            <span style={{ marginLeft: '6px', color: '#B91C1C', fontWeight: 700 }}>
+                              • Returned: {item.returnedQuantity} {item.unit}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td style={{ padding: '8px 10px' }}>
                         <input

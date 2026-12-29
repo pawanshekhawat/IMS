@@ -111,13 +111,24 @@ export function buildInvoiceWhatsAppMessage(sale: Sale): string {
   ];
 
   sale.items.forEach((item, idx) => {
-    lines.push(
-      `${idx + 1}. ${item.productName} — ${item.quantity} ${item.unit} × ₹${fmtInr(item.unitPrice)} = *₹${fmtInr(item.total)}*`
-    );
+    if (item.isReturned || (item.quantity <= 0 && (item.returnedQuantity || 0) > 0)) {
+      lines.push(`${idx + 1}. ~${item.productName}~ — [RETURNED: ${item.returnedQuantity || 0} ${item.unit}] = ₹0`);
+    } else if ((item.returnedQuantity || 0) > 0) {
+      lines.push(
+        `${idx + 1}. ${item.productName} — ${item.quantity} ${item.unit} × ₹${fmtInr(item.unitPrice)} = *₹${fmtInr(item.total)}* _(Returned: ${item.returnedQuantity})_`
+      );
+    } else {
+      lines.push(
+        `${idx + 1}. ${item.productName} — ${item.quantity} ${item.unit} × ₹${fmtInr(item.unitPrice)} = *₹${fmtInr(item.total)}*`
+      );
+    }
   });
 
   lines.push('');
   lines.push(`Subtotal: ₹${fmtInr(sale.subtotal)}`);
+  if (sale.returnedAmount && sale.returnedAmount > 0) {
+    lines.push(`Returned Items Deducted: -₹${fmtInr(sale.returnedAmount)}`);
+  }
   if (sale.discountAmount > 0) {
     lines.push(`Discount: -₹${fmtInr(sale.discountAmount)}`);
   }
