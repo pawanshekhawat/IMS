@@ -282,7 +282,13 @@ p, label {
 
   /* Strict 1-page handout print (e.g. Electrician Blank Form) */
   body:has(.print-single-page) {
-    padding: 7mm 10mm !important;
+    padding: 5mm 8mm !important;
+  }
+  .print-single-page {
+    break-after: avoid !important;
+    page-break-after: avoid !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
   }
 
   .print-page-frame {
@@ -710,6 +716,34 @@ p, label {
 @media (max-width: 480px) {
   .other-hub-grid {
     grid-template-columns: 1fr !important;
+  }
+}
+
+/* Print-safe overrides placed AFTER responsive rules so @media (max-width: 960px) never leaks into printouts */
+@media print {
+  .mobile-bottom-nav,
+  .mobile-sidebar-backdrop,
+  .mobile-menu-btn,
+  .app-sidebar,
+  .no-print,
+  nav,
+  aside,
+  header {
+    display: none !important;
+    visibility: hidden !important;
+    height: 0 !important;
+    overflow: hidden !important;
+  }
+
+  .app-main,
+  .app-scroll,
+  .app-scroll > div {
+    padding: 0 !important;
+    margin: 0 !important;
+    gap: 0 !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
   }
 }
 

@@ -140,13 +140,13 @@ export const ElectricianFormPrint: React.FC<ElectricianFormPrintProps> = ({ elec
           }}
         >
           {/* Centered Large Logo */}
-          <div style={{ textAlign: 'center', marginBottom: '8px' }}>
+          <div style={{ textAlign: 'center', marginBottom: '6px' }}>
             <img
               src="/garhwal-lights-logo-landscape-trns.png"
               alt="Garhwal Lights"
               style={{
-                height: '86px',
-                maxWidth: '330px',
+                height: '76px',
+                maxWidth: '320px',
                 objectFit: 'contain',
                 display: 'inline-block',
               }}
@@ -161,8 +161,8 @@ export const ElectricianFormPrint: React.FC<ElectricianFormPrintProps> = ({ elec
             gap: '14px',
             border: '1.5px solid #064D3D',
             borderRadius: '6px',
-            padding: '9px 12px',
-            marginBottom: '10px',
+            padding: '8px 12px',
+            marginBottom: '8px',
             backgroundColor: '#F8FAFC',
           }}>
             <div style={{ flex: 1, minWidth: 0 }}>
@@ -191,8 +191,8 @@ export const ElectricianFormPrint: React.FC<ElectricianFormPrintProps> = ({ elec
           <div style={{
             border: '1px solid #94A3B8',
             borderRadius: '6px',
-            padding: '8px 12px',
-            marginBottom: '10px',
+            padding: '7px 12px',
+            marginBottom: '8px',
           }}>
             <div style={{ fontSize: '11px', fontWeight: 800, textTransform: 'uppercase', color: '#064D3D', marginBottom: '6px', letterSpacing: '0.04em' }}>
               1. Electrician Personal Details
@@ -226,7 +226,7 @@ export const ElectricianFormPrint: React.FC<ElectricianFormPrintProps> = ({ elec
           </div>
 
           {/* Section 2: Site & Client Requirements Table (10 Rows by Default) */}
-          <div style={{ marginBottom: '10px' }}>
+          <div style={{ marginBottom: '8px' }}>
             <table className="print-items-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '11px' }}>
               <thead>
                 <tr style={{ backgroundColor: '#E2ECE6' }}>
@@ -240,7 +240,7 @@ export const ElectricianFormPrint: React.FC<ElectricianFormPrintProps> = ({ elec
               <tbody>
                 {Array.from({ length: 10 }).map((_, idx) => (
                   <tr key={idx}>
-                    <td style={{ border: '1px solid #64748B', padding: '4px 6px', textAlign: 'center', height: '44px', color: '#475569', fontWeight: 700 }}>
+                    <td style={{ border: '1px solid #64748B', padding: '4px 6px', textAlign: 'center', height: '38px', color: '#475569', fontWeight: 700 }}>
                       {idx + 1}
                     </td>
                     <td style={{ border: '1px solid #64748B', padding: '4px 6px' }} />
@@ -257,12 +257,12 @@ export const ElectricianFormPrint: React.FC<ElectricianFormPrintProps> = ({ elec
           <div className="print-avoid-break" style={{
             display: 'flex',
             justifyContent: 'flex-end',
-            paddingTop: '10px',
+            paddingTop: '8px',
             borderTop: '1.5px dashed #94A3B8',
             fontSize: '11.5px',
           }}>
             <div style={{ width: '210px', textAlign: 'center' }}>
-              <div style={{ height: '30px', borderBottom: '1px solid #334155', marginBottom: '4px' }} />
+              <div style={{ height: '26px', borderBottom: '1px solid #334155', marginBottom: '4px' }} />
               <strong>Electrician Signature</strong>
             </div>
           </div>
