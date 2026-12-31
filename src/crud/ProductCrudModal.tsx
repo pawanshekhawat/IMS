@@ -34,6 +34,9 @@ const CATEGORIES = [
   'Decorative Pendants',
   'Switches & Automation',
   'Bulbs & Tubes',
+  'Conduit',
+  'Modular Box',
+  'Fan',
   'Other Fixtures'
 ];
 
@@ -47,6 +50,9 @@ const CATEGORY_PREFIXES: Record<string, string> = {
   'Decorative Pendants': 'PND',
   'Switches & Automation': 'SW',
   'Bulbs & Tubes': 'BLB',
+  'Conduit': 'CND',
+  'Modular Box': 'MBX',
+  'Fan': 'FAN',
   'Other Fixtures': 'FX',
 };
 
@@ -83,16 +89,74 @@ export const ProductCrudModal: React.FC<ProductCrudModalProps> = ({
     isNonGst: defaultIsNonGst,
   });
 
+  const [categoryOptions, setCategoryOptions] = useState<string[]>(CATEGORIES);
+  const [unitOptions, setUnitOptions] = useState<{ value: string; label: string }[]>(UNITS);
+  const [isAddingCategory, setIsAddingCategory] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [savingCategory, setSavingCategory] = useState(false);
+  const [isAddingUnit, setIsAddingUnit] = useState(false);
+  const [newUnitName, setNewUnitName] = useState('');
+  const [savingUnit, setSavingUnit] = useState(false);
   const [imageMode, setImageMode] = useState<'upload' | 'url'>('upload');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    dataService.getProductCategories()
+      .then(list => setCategoryOptions(list))
+      .catch(() => setCategoryOptions(CATEGORIES));
+    dataService.getProductUnits()
+      .then(list => setUnitOptions(list))
+      .catch(() => setUnitOptions(UNITS));
+    setIsAddingCategory(false);
+    setNewCategoryName('');
+    setIsAddingUnit(false);
+    setNewUnitName('');
+  }, [isOpen]);
+
   // SKU Auto-generator function
   const generateSku = (category: string, nonGst = false) => {
-    const prefix = CATEGORY_PREFIXES[category] || 'LGT';
+    const cleanAlpha = category.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 3);
+    const prefix = CATEGORY_PREFIXES[category] || (cleanAlpha || 'LGT');
     const randomNum = Math.floor(100 + Math.random() * 900);
     return `${nonGst ? 'NGT' : 'LGT'}-${prefix}-${randomNum}`;
+  };
+
+  const handleSaveNewCategory = async () => {
+    const clean = newCategoryName.trim();
+    if (!clean) return;
+    setSavingCategory(true);
+    try {
+      const updatedList = await dataService.addProductCategory(clean);
+      const matched = updatedList.find(c => c.toLowerCase() === clean.toLowerCase()) || clean;
+      setCategoryOptions(updatedList);
+      handleCategoryChange(matched);
+      setIsAddingCategory(false);
+      setNewCategoryName('');
+    } catch (err: any) {
+      setError(err?.message || 'Failed to add category');
+    } finally {
+      setSavingCategory(false);
+    }
+  };
+
+  const handleSaveNewUnit = async () => {
+    const clean = newUnitName.trim();
+    if (!clean) return;
+    setSavingUnit(true);
+    try {
+      const updatedList = await dataService.addProductUnit(clean, clean);
+      setUnitOptions(updatedList);
+      setFormData(prev => ({ ...prev, unit: clean }));
+      setIsAddingUnit(false);
+      setNewUnitName('');
+    } catch (err: any) {
+      setError(err?.message || 'Failed to add unit');
+    } finally {
+      setSavingUnit(false);
+    }
   };
 
   // Barcode Auto-generator function (12-digit Indian Retail EAN/UPC style)
@@ -354,19 +418,106 @@ export const ProductCrudModal: React.FC<ProductCrudModalProps> = ({
         />
 
         {/* Category & Unit */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: '16px' }}>
-          <Select
-            label="Lighting Category"
-            value={formData.category}
-            onChange={(e) => handleCategoryChange(e.target.value)}
-            options={CATEGORIES.map(c => ({ value: c, label: c }))}
-          />
-          <Select
-            label="Measurement Unit"
-            value={formData.unit}
-            onChange={(e) => setFormData({ ...formData, unit: e.target.value })}
-            options={UNITS}
-          />
+        <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: '16px', alignItems: 'start' }}>
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+              <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--color-neutral-700)' }}>Category</span>
+              <button
+                type="button"
+                onClick={() => setIsAddingCategory(v => !v)}
+                style={{
+                  border: 'none',
+                  background: 'none',
+                  padding: 0,
+                  fontSize: '11.5px',
+                  fontWeight: 700,
+                  color: 'var(--color-primary-800)',
+                  cursor: 'pointer',
+                  textDecoration: 'underline',
+                }}
+              >
+                {isAddingCategory ? 'Cancel' : '+ Add Category'}
+              </button>
+            </div>
+            {isAddingCategory ? (
+              <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                <Input
+                  placeholder="New category name..."
+                  value={newCategoryName}
+                  onChange={(e) => setNewCategoryName(e.target.value)}
+                />
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  isLoading={savingCategory}
+                  onClick={() => void handleSaveNewCategory()}
+                >
+                  Save
+                </Button>
+              </div>
+            ) : (
+              <Select
+                value={formData.category}
+                onChange={(e) => handleCategoryChange(e.target.value)}
+                options={
+                  (categoryOptions.some(c => c === formData.category)
+                    ? categoryOptions
+                    : [formData.category, ...categoryOptions]
+                  ).map(c => ({ value: c, label: c }))
+                }
+              />
+            )}
+          </div>
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+              <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--color-neutral-700)' }}>Measurement Unit</span>
+              <button
+                type="button"
+                onClick={() => setIsAddingUnit(v => !v)}
+                style={{
+                  border: 'none',
+                  background: 'none',
+                  padding: 0,
+                  fontSize: '11.5px',
+                  fontWeight: 700,
+                  color: 'var(--color-primary-800)',
+                  cursor: 'pointer',
+                  textDecoration: 'underline',
+                }}
+              >
+                {isAddingUnit ? 'Cancel' : '+ Add Unit'}
+              </button>
+            </div>
+            {isAddingUnit ? (
+              <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                <Input
+                  placeholder="e.g. bundles"
+                  value={newUnitName}
+                  onChange={(e) => setNewUnitName(e.target.value)}
+                />
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  isLoading={savingUnit}
+                  onClick={() => void handleSaveNewUnit()}
+                >
+                  Save
+                </Button>
+              </div>
+            ) : (
+              <Select
+                value={formData.unit}
+                onChange={(e) => setFormData({ ...formData, unit: e.target.value })}
+                options={
+                  unitOptions.some(u => u.value === formData.unit)
+                    ? unitOptions
+                    : [{ value: formData.unit, label: formData.unit }, ...unitOptions]
+                }
+              />
+            )}
+          </div>
         </div>
 
         {/* SKU & Barcode with Auto-Generation Buttons and Context Explanations */}

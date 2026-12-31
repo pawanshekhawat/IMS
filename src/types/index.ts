@@ -126,15 +126,16 @@ export interface Purchase {
   createdAt: string;
 }
 
-export type ExpenseCategory = 
-  | 'Showroom Rent'
-  | 'Electricity & Utilities'
-  | 'Staff Wages'
-  | 'Logistics & Freight'
-  | 'Marketing & Ads'
-  | 'Display & Maintenance'
-  | 'Tea & Refreshments'
-  | 'Misc Store Supplies';
+export type ExpenseCategory = string;
+
+export interface StoreProfile {
+  name: string;
+  tagline: string;
+  gstin: string;
+  phone: string;
+  email: string;
+  address: string;
+}
 
 export interface Expense {
   id: string;

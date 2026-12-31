@@ -734,6 +734,7 @@ export const GstReports: React.FC = () => {
 
   const handleSaveHsnConfig = () => {
     saveCategoryHsnMap(editingHsnMap);
+    void dataService.saveGstSettings({ hsnMap: editingHsnMap }).catch(() => {});
     setHsnConfigVersion(v => v + 1);
     setIsHsnModalOpen(false);
   };
@@ -742,11 +743,13 @@ export const GstReports: React.FC = () => {
     const reset = { ...DEFAULT_CATEGORY_HSN };
     setEditingHsnMap(reset);
     saveCategoryHsnMap(reset);
+    void dataService.saveGstSettings({ hsnMap: reset }).catch(() => {});
     setHsnConfigVersion(v => v + 1);
   };
 
   const handleHomeStateChange = (newCode: string) => {
     saveHomeStateOverride(newCode);
+    void dataService.saveGstSettings({ homeStateCode: newCode }).catch(() => {});
     setHsnConfigVersion(v => v + 1);
   };
 

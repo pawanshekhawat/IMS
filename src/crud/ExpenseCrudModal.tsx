@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Modal } from '../components/ui/Modal';
 import { Input } from '../components/ui/Input';
 import { Select } from '../components/ui/Select';
@@ -40,8 +40,38 @@ export const ExpenseCrudModal: React.FC<ExpenseCrudModalProps> = ({
     notes: '',
   });
 
+  const [categoryOptions, setCategoryOptions] = useState<string[]>(EXPENSE_CATEGORIES);
+  const [isAddingCat, setIsAddingCat] = useState(false);
+  const [newCatName, setNewCatName] = useState('');
+  const [savingCat, setSavingCat] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    dataService.getExpenseCategories()
+      .then(list => setCategoryOptions(list))
+      .catch(() => setCategoryOptions(EXPENSE_CATEGORIES));
+    setIsAddingCat(false);
+    setNewCatName('');
+  }, [isOpen]);
+
+  const handleAddCategory = async () => {
+    const clean = newCatName.trim();
+    if (!clean) return;
+    setSavingCat(true);
+    try {
+      const updated = await dataService.addExpenseCategory(clean);
+      setCategoryOptions(updated);
+      setFormData(prev => ({ ...prev, category: clean }));
+      setIsAddingCat(false);
+      setNewCatName('');
+    } catch (err: any) {
+      setError(err?.message || 'Failed to save expense category');
+    } finally {
+      setSavingCat(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -125,13 +155,52 @@ export const ExpenseCrudModal: React.FC<ExpenseCrudModalProps> = ({
           required
         />
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
-          <Select
-            label="Category"
-            value={formData.category}
-            onChange={(e) => setFormData({ ...formData, category: e.target.value as ExpenseCategory })}
-            options={EXPENSE_CATEGORIES.map(c => ({ value: c, label: c }))}
-          />
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', alignItems: 'start' }}>
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+              <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--color-neutral-700)' }}>Category</span>
+              <button
+                type="button"
+                onClick={() => setIsAddingCat(v => !v)}
+                style={{
+                  border: 'none',
+                  background: 'none',
+                  padding: 0,
+                  fontSize: '11.5px',
+                  fontWeight: 700,
+                  color: 'var(--color-primary-800)',
+                  cursor: 'pointer',
+                  textDecoration: 'underline',
+                }}
+              >
+                {isAddingCat ? 'Cancel' : '+ Add Category'}
+              </button>
+            </div>
+            {isAddingCat ? (
+              <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                <Input
+                  placeholder="New expense category..."
+                  value={newCatName}
+                  onChange={(e) => setNewCatName(e.target.value)}
+                />
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  isLoading={savingCat}
+                  onClick={() => void handleAddCategory()}
+                >
+                  Save
+                </Button>
+              </div>
+            ) : (
+              <Select
+                value={formData.category}
+                onChange={(e) => setFormData({ ...formData, category: e.target.value as ExpenseCategory })}
+                options={categoryOptions.map(c => ({ value: c, label: c }))}
+              />
+            )}
+          </div>
           <Input
             label="Amount (₹) *"
             type="number"

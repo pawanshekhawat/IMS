@@ -1,10 +1,17 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Outlet, useNavigate } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { MobileBottomNav } from './MobileBottomNav';
+import { dataService } from '../../services/dataService';
 
 export const AppLayout: React.FC = () => {
   const navigate = useNavigate();
+
+  useEffect(() => {
+    void dataService.getStoreProfile().catch(() => {});
+    void dataService.getGstSettings().catch(() => {});
+    void dataService.getAppSettings().catch(() => {});
+  }, []);
 
   const handleNewSaleClick = () => {
     navigate('/sales');

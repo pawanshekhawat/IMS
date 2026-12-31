@@ -25,6 +25,8 @@ import { ConfirmModal } from '../components/ui/ConfirmModal';
 import { useAuth } from '../context/AuthContext';
 import { authService } from '../services/authService';
 import { updateService, type UpdateInfo } from '../services/updateService';
+import { dataService } from '../services/dataService';
+import { getCachedStoreProfile, getCachedAppSettings } from '../utils/storeProfile';
 
 export const Settings: React.FC = () => {
   const navigate = useNavigate();
@@ -67,10 +69,11 @@ export const Settings: React.FC = () => {
     authService.setAdminTimeoutMinutes(mins);
     setAdminTimeoutMins(mins);
     setCustomTimeoutInput(String(mins));
+    void dataService.saveAppSettings({ adminTimeoutMinutes: mins }).catch(() => {});
     const label = mins >= 60 && mins % 60 === 0 
       ? `${mins / 60} hour${mins / 60 > 1 ? 's' : ''}` 
       : `${mins} minute${mins > 1 ? 's' : ''}`;
-    setTimeoutFeedback(`Closed-app auto-logout duration set to ${label}. If the app is closed for over ${label}, you will be asked to sign in upon opening.`);
+    setTimeoutFeedback(`Closed-app auto-logout duration set to ${label} (synced across devices). If the app is closed for over ${label}, you will be asked to sign in upon opening.`);
     setTimeout(() => setTimeoutFeedback(null), 5000);
   };
 
@@ -191,40 +194,21 @@ export const Settings: React.FC = () => {
       setStaffPasswordError(err?.message || 'Failed to update staff password in Supabase');
     }
   };
-  const defaultStoreInfo = {
-    name: 'Garhwal Lights',
-    tagline: 'Premium Architectural & Decorative Lighting',
-    gstin: '05AAACG1234F1Z8',
-    phone: '+91 98970 12345',
-    email: 'contact@garhwallights.in',
-    address: 'Shivam Heights, Ramlila Maidan, Tilak Nagar, Sikar, Rajasthan 332001',
-  };
-
-  const [storeInfo, setStoreInfo] = useState(() => {
-    try {
-      const saved = localStorage.getItem('store_profile');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        let modified = false;
-        if (parsed.address && (parsed.address.includes('Dehradun') || parsed.address.includes('Rajpur Road'))) {
-          parsed.address = 'Shivam Heights, Ramlila Maidan, Tilak Nagar, Sikar, Rajasthan 332001';
-          modified = true;
-        }
-        if (parsed.name && /retail\s*&\s*showroom/i.test(parsed.name)) {
-          parsed.name = parsed.name.replace(/\s*-\s*Retail\s*&\s*Showroom/gi, '').replace(/\s*Retail\s*&\s*Showroom/gi, '').trim() || 'Garhwal Lights';
-          modified = true;
-        }
-        if (modified) {
-          localStorage.setItem('store_profile', JSON.stringify(parsed));
-        }
-        return { ...defaultStoreInfo, ...parsed };
-      }
-    } catch (e) {
-      // ignore
-    }
-    return defaultStoreInfo;
+  const [storeInfo, setStoreInfo] = useState(() => getCachedStoreProfile());
+  const [docTerms, setDocTerms] = useState(() => {
+    const appCfg = getCachedAppSettings();
+    return { invoiceTerms: appCfg.invoiceTerms, quotationTerms: appCfg.quotationTerms };
   });
   const [savedSuccess, setSavedSuccess] = useState(false);
+
+  useEffect(() => {
+    void dataService.getStoreProfile(true).then(p => setStoreInfo(p)).catch(() => {});
+    void dataService.getAppSettings().then(cfg => {
+      setDocTerms({ invoiceTerms: cfg.invoiceTerms, quotationTerms: cfg.quotationTerms });
+      setAdminTimeoutMins(cfg.adminTimeoutMinutes);
+      setCustomTimeoutInput(String(cfg.adminTimeoutMinutes));
+    }).catch(() => {});
+  }, []);
 
   const handleCheckUpdates = async () => {
     setUpdateStatus('checking');
@@ -270,15 +254,22 @@ export const Settings: React.FC = () => {
     }
   };
 
-  const handleSaveStoreProfile = (e: React.FormEvent) => {
+  const handleSaveStoreProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      localStorage.setItem('store_profile', JSON.stringify(storeInfo));
-    } catch (err) {
-      console.error('Failed to save store profile to localStorage', err);
+      const [saved] = await Promise.all([
+        dataService.saveStoreProfile(storeInfo),
+        dataService.saveAppSettings({
+          invoiceTerms: docTerms.invoiceTerms,
+          quotationTerms: docTerms.quotationTerms,
+        }),
+      ]);
+      setStoreInfo(saved);
+      setSavedSuccess(true);
+      setTimeout(() => setSavedSuccess(false), 3000);
+    } catch (err: any) {
+      showNotice('Save Failed', err?.message || 'Failed to save showroom profile to database.', 'danger');
     }
-    setSavedSuccess(true);
-    setTimeout(() => setSavedSuccess(false), 3000);
   };
 
   return (
@@ -555,6 +546,47 @@ export const Settings: React.FC = () => {
               value={storeInfo.address}
               onChange={(e) => setStoreInfo({ ...storeInfo, address: e.target.value })}
             />
+
+            <div className="responsive-two-col" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--color-neutral-700)', marginBottom: '6px' }}>
+                  Invoice Print Terms &amp; Conditions (One per line)
+                </label>
+                <textarea
+                  rows={3}
+                  value={docTerms.invoiceTerms}
+                  onChange={(e) => setDocTerms({ ...docTerms, invoiceTerms: e.target.value })}
+                  style={{
+                    width: '100%',
+                    padding: '10px 12px',
+                    borderRadius: 'var(--radius-md)',
+                    border: '1.5px solid var(--color-neutral-300)',
+                    fontSize: '12.5px',
+                    fontFamily: 'inherit',
+                    resize: 'vertical',
+                  }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--color-neutral-700)', marginBottom: '6px' }}>
+                  Quotation Print Terms &amp; Conditions ({'{validUntil}'} supported)
+                </label>
+                <textarea
+                  rows={3}
+                  value={docTerms.quotationTerms}
+                  onChange={(e) => setDocTerms({ ...docTerms, quotationTerms: e.target.value })}
+                  style={{
+                    width: '100%',
+                    padding: '10px 12px',
+                    borderRadius: 'var(--radius-md)',
+                    border: '1.5px solid var(--color-neutral-300)',
+                    fontSize: '12.5px',
+                    fontFamily: 'inherit',
+                    resize: 'vertical',
+                  }}
+                />
+              </div>
+            </div>
 
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '8px' }}>
               {savedSuccess ? (

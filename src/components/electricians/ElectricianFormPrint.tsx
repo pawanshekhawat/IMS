@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Printer } from 'lucide-react';
 import { Button } from '../ui/Button';
 import type { Electrician } from '../../types';
+import { getCachedStoreProfile, cleanStoreDisplayName } from '../../utils/storeProfile';
 
 interface ElectricianFormPrintProps {
   electricians: Electrician[];
@@ -13,35 +14,8 @@ export const ElectricianFormPrint: React.FC<ElectricianFormPrintProps> = ({ elec
 
   const selectedElec = electricians.find(e => e.id === selectedElecId) || null;
 
-  const storeProfile = (() => {
-    try {
-      const raw = localStorage.getItem('store_profile');
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed.address && (parsed.address.includes('Dehradun') || parsed.address.includes('Rajpur Road'))) {
-          parsed.address = 'Shivam Heights, Ramlila Maidan, Tilak Nagar, Sikar, Rajasthan 332001';
-        }
-        return parsed;
-      }
-    } catch {
-      // ignore
-    }
-    return {
-      name: 'GARHWAL LIGHTS',
-      tagline: 'Architectural & Decorative Lighting Showroom',
-      address: 'Shivam Heights, Ramlila Maidan, Tilak Nagar, Sikar, Rajasthan 332001',
-      gstin: '05AAACG1234F1Z8',
-      phone: '+91 98970 12345',
-    };
-  })();
-
-  const cleanStoreName =
-    (storeProfile.name || 'GARHWAL LIGHTS')
-      .replace(/\s*-\s*Retail\s*&\s*Showroom/gi, '')
-      .replace(/\s*-\s*Retail\s*Showroom/gi, '')
-      .replace(/\s*Retail\s*&\s*Showroom/gi, '')
-      .replace(/\s*Retail\s*Showroom/gi, '')
-      .trim() || 'GARHWAL LIGHTS';
+  const storeProfile = getCachedStoreProfile();
+  const cleanStoreName = cleanStoreDisplayName(storeProfile.name).toUpperCase();
 
   const formattedMeetingDate = meetingDate
     ? new Date(`${meetingDate}T00:00:00`).toLocaleDateString('en-IN', {

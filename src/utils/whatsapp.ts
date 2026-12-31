@@ -1,6 +1,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { Sale } from '../types';
+import { getCachedStoreProfile } from './storeProfile';
 
 interface WhatsAppLauncherPlugin {
   openChat(options: { url: string; nativeUri: string }): Promise<{ openedWith: string }>;
@@ -61,23 +62,11 @@ export async function openWhatsAppChat(phone: string | undefined, message: strin
 }
 
 export function getStoreContactInfo(): { name: string; phone: string; address: string } {
-  try {
-    const raw = localStorage.getItem('store_profile');
-    if (raw) {
-      const p = JSON.parse(raw);
-      return {
-        name: (p.name || 'Garhwal Lights').trim(),
-        phone: (p.phone || '+91 98970 12345').trim(),
-        address: (p.address || 'Shivam Heights, Sikar, Rajasthan').trim(),
-      };
-    }
-  } catch {
-    // ignore
-  }
+  const p = getCachedStoreProfile();
   return {
-    name: 'Garhwal Lights',
-    phone: '+91 98970 12345',
-    address: 'Shivam Heights, Sikar, Rajasthan',
+    name: p.name.trim(),
+    phone: p.phone.trim(),
+    address: p.address.trim(),
   };
 }
 

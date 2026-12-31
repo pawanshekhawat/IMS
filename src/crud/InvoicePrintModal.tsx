@@ -5,6 +5,7 @@ import { Button } from '../components/ui/Button';
 import type { Sale, Customer } from '../types';
 import { dataService } from '../services/dataService';
 import { buildInvoiceWhatsAppMessage, openWhatsAppChat } from '../utils/whatsapp';
+import { getCachedStoreProfile, cleanStoreDisplayName, getCachedAppSettings } from '../utils/storeProfile';
 import { InvoiceReturnModal } from './InvoiceReturnModal';
 
 interface InvoicePrintModalProps {
@@ -55,34 +56,9 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
 
   if (!activeSale) return null;
 
-  const storeProfile = (() => {
-    try {
-      const stored = localStorage.getItem('store_profile');
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (parsed.address && (parsed.address.includes('Dehradun') || parsed.address.includes('Rajpur Road'))) {
-          parsed.address = 'Shivam Heights, Ramlila Maidan, Tilak Nagar, Sikar, Rajasthan 332001';
-        }
-        return parsed;
-      }
-    } catch (e) {
-      // ignore
-    }
-    return {
-      name: 'GARHWAL LIGHTS',
-      tagline: 'Architectural & Decorative Lighting Showroom',
-      address: 'Shivam Heights, Ramlila Maidan, Tilak Nagar, Sikar, Rajasthan 332001',
-      gstin: '05AAACG1234F1Z8',
-      phone: '+91 98970 12345',
-    };
-  })();
-
-  const cleanStoreName = (storeProfile.name || 'Garhwal Lights')
-    .replace(/\s*-\s*Retail\s*&\s*Showroom/gi, '')
-    .replace(/\s*-\s*Retail\s*Showroom/gi, '')
-    .replace(/\s*Retail\s*&\s*Showroom/gi, '')
-    .replace(/\s*Retail\s*Showroom/gi, '')
-    .trim() || 'Garhwal Lights';
+  const storeProfile = getCachedStoreProfile();
+  const appSettings = getCachedAppSettings();
+  const cleanStoreName = cleanStoreDisplayName(storeProfile.name);
 
   const handlePrint = () => {
     document.body.classList.add('printing-modal');
@@ -503,9 +479,9 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
             <div className="print-avoid-break" style={{ marginTop: '36px', paddingTop: '16px', borderTop: '1px dashed #D1D5DB', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
               <div style={{ maxWidth: '400px', fontSize: '10px', color: '#6B7280' }}>
                 <p style={{ fontWeight: 700, margin: '0 0 2px 0' }}>Terms & Conditions:</p>
-                <p style={{ margin: 0 }}>1. Goods once sold can be returned or exchanged within 2 months in original condition.</p>
-                <p style={{ margin: 0 }}>2. 1-2 Year Manufacturer Warranty on LED drivers, downlights & strip lights.</p>
-                <p style={{ margin: 0 }}>3. Subject to Sikar Jurisdiction.</p>
+                {(appSettings.invoiceTerms || '').split('\n').filter(Boolean).map((line, i) => (
+                  <p key={i} style={{ margin: 0 }}>{line}</p>
+                ))}
               </div>
 
               <div style={{ textAlign: 'center' }}>
@@ -533,8 +509,8 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
           }}>
             <div style={{ textAlign: 'center', marginBottom: '12px' }}>
               <h2 style={{ fontSize: '17px', fontWeight: 900, margin: 0, color: '#000' }}>{storeProfile.name ? storeProfile.name.toUpperCase() : 'GARHWAL LIGHTS'}</h2>
-              <p style={{ margin: '2px 0', fontSize: '11px', color: '#374151' }}>Showroom - Sikar, Rajasthan</p>
-              <p style={{ margin: '2px 0', fontSize: '10px', color: '#4B5563' }}>Ph: {storeProfile.phone || '+91 98970 12345'}</p>
+              <p style={{ margin: '2px 0', fontSize: '11px', color: '#374151' }}>{storeProfile.tagline || storeProfile.address}</p>
+              <p style={{ margin: '2px 0', fontSize: '10px', color: '#4B5563' }}>Ph: {storeProfile.phone}</p>
               <p style={{ margin: '6px 0 0 0', borderTop: '1px dashed #000', paddingTop: '6px', fontWeight: 700 }}>
                 {activeSale.isNonGst ? 'Bill' : 'Inv'}: {activeSale.invoiceNumber}
               </p>

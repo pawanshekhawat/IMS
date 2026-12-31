@@ -1,4 +1,5 @@
 import type { Customer, Product, Purchase, Sale, Supplier } from '../types';
+import { getCachedStoreProfile } from './storeProfile';
 
 export const INDIAN_STATE_CODES: Record<string, string> = {
   '01': 'Jammu & Kashmir',
@@ -64,6 +65,9 @@ export const DEFAULT_CATEGORY_HSN: Record<string, CategoryHsnConfig> = {
   'Decorative Pendants': { hsn: '940510', description: 'Decorative Pendant & Hanging Lamps', uqc: 'PCS-PIECES' },
   'Switches & Automation': { hsn: '853650', description: 'Electrical Switches & Smart Dimmers', uqc: 'PCS-PIECES' },
   'Bulbs & Tubes': { hsn: '853950', description: 'LED Lamps, Bulbs & Tubes', uqc: 'PCS-PIECES' },
+  'Conduit': { hsn: '391723', description: 'PVC Electrical Conduits & Pipes', uqc: 'MTR-METERS' },
+  'Modular Box': { hsn: '853810', description: 'Electrical Modular Boxes & Enclosures', uqc: 'PCS-PIECES' },
+  'Fan': { hsn: '841451', description: 'Electric Ceiling, Table & Exhaust Fans', uqc: 'PCS-PIECES' },
   'Other Fixtures': { hsn: '940599', description: 'Other Electric Lamps & Lighting Parts', uqc: 'PCS-PIECES' },
   'General': { hsn: '940540', description: 'Electric Luminaires & Lighting Fittings', uqc: 'PCS-PIECES' },
 };
@@ -163,23 +167,11 @@ export interface StoreGstProfile {
 }
 
 export function getStoreGstProfile(): StoreGstProfile {
-  let name = 'Garhwal Lights';
-  let gstin = '05AAACG1234F1Z8';
-  let address = 'Shivam Heights, Ramlila Maidan, Tilak Nagar, Sikar, Rajasthan 332001';
-  let phone = '+91 98970 12345';
-
-  try {
-    const stored = localStorage.getItem('store_profile');
-    if (stored) {
-      const parsed = JSON.parse(stored);
-      if (parsed.name) name = parsed.name;
-      if (parsed.gstin) gstin = String(parsed.gstin).trim().toUpperCase();
-      if (parsed.address) address = parsed.address;
-      if (parsed.phone) phone = parsed.phone;
-    }
-  } catch {
-    // fallback to defaults
-  }
+  const cached = getCachedStoreProfile();
+  const name = cached.name;
+  const gstin = String(cached.gstin || '').trim().toUpperCase();
+  const address = cached.address;
+  const phone = cached.phone;
 
   const gstinPrefix = gstin.slice(0, 2);
   const gstinStateCode = INDIAN_STATE_CODES[gstinPrefix] ? gstinPrefix : null;

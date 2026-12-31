@@ -4,6 +4,7 @@ import { Modal } from '../components/ui/Modal';
 import { Button } from '../components/ui/Button';
 import type { Quotation } from '../types';
 import { openWhatsAppChat } from '../utils/whatsapp';
+import { getCachedStoreProfile, cleanStoreDisplayName, getCachedAppSettings } from '../utils/storeProfile';
 
 interface QuotationPrintModalProps {
   isOpen: boolean;
@@ -20,36 +21,9 @@ export const QuotationPrintModal: React.FC<QuotationPrintModalProps> = ({
 
   if (!quotation) return null;
 
-  const storeProfile = (() => {
-    try {
-      const stored = localStorage.getItem('store_profile');
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (parsed.address && (parsed.address.includes('Dehradun') || parsed.address.includes('Rajpur Road'))) {
-          parsed.address = 'Shivam Heights, Ramlila Maidan, Tilak Nagar, Sikar, Rajasthan 332001';
-        }
-        return parsed;
-      }
-    } catch {
-      // ignore
-    }
-    return {
-      name: 'GARHWAL LIGHTS',
-      tagline: 'Architectural & Decorative Lighting Showroom',
-      address: 'Shivam Heights, Ramlila Maidan, Tilak Nagar, Sikar, Rajasthan 332001',
-      gstin: '05AAACG1234F1Z8',
-      phone: '+91 98970 12345',
-      email: 'contact@garhwallights.in',
-    };
-  })();
-
-  const cleanStoreName =
-    (storeProfile.name || 'Garhwal Lights')
-      .replace(/\s*-\s*Retail\s*&\s*Showroom/gi, '')
-      .replace(/\s*-\s*Retail\s*Showroom/gi, '')
-      .replace(/\s*Retail\s*&\s*Showroom/gi, '')
-      .replace(/\s*Retail\s*Showroom/gi, '')
-      .trim() || 'Garhwal Lights';
+  const storeProfile = getCachedStoreProfile();
+  const appSettings = getCachedAppSettings();
+  const cleanStoreName = cleanStoreDisplayName(storeProfile.name);
 
   const formatCurrency = (amount: number) => {
     const rounded = Math.round((amount + Number.EPSILON) * 100) / 100;
@@ -426,9 +400,14 @@ export const QuotationPrintModal: React.FC<QuotationPrintModalProps> = ({
           }}>
             <div style={{ maxWidth: '430px', fontSize: '10px', color: '#6B7280' }}>
               <p style={{ fontWeight: 700, margin: '0 0 2px 0' }}>Quotation Terms & Conditions:</p>
-              <p style={{ margin: 0 }}>1. This is a price estimate / quotation and not a tax invoice.</p>
-              <p style={{ margin: 0 }}>2. Quoted prices are valid until {formattedValidUntil} and subject to stock availability.</p>
-              <p style={{ margin: 0 }}>3. Delivery & installation schedule to be confirmed upon order confirmation.</p>
+              {(appSettings.quotationTerms || '')
+                .split('\n')
+                .filter(Boolean)
+                .map((line, i) => (
+                  <p key={i} style={{ margin: 0 }}>
+                    {line.replace(/\{validUntil\}/gi, formattedValidUntil)}
+                  </p>
+                ))}
             </div>
 
             <div style={{ textAlign: 'center' }}>

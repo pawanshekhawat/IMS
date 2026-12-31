@@ -18,8 +18,24 @@ import type {
   StaffMember,
   StaffAttendance,
   StaffSalaryPayment,
-  ManagedSite
+  ManagedSite,
+  StoreProfile
 } from '../types';
+import {
+  DEFAULT_STORE_PROFILE,
+  DEFAULT_APP_SETTINGS,
+  getCachedStoreProfile,
+  setCachedStoreProfile,
+  getCachedAppSettings,
+  setCachedAppSettings,
+  type AppDocumentSettings,
+} from '../utils/storeProfile';
+import {
+  DEFAULT_CATEGORY_HSN,
+  saveCategoryHsnMap,
+  saveHomeStateOverride,
+  type CategoryHsnConfig,
+} from '../utils/gstEngine';
 
 export type CacheEntity = 
   | 'products' 
@@ -132,6 +148,20 @@ export interface IDataService {
   createStaffSalary(data: Omit<StaffSalaryPayment, 'id' | 'createdAt'>): Promise<StaffSalaryPayment>;
   updateStaffSalary(id: string, updates: Partial<StaffSalaryPayment>): Promise<StaffSalaryPayment>;
   deleteStaffSalary(id: string): Promise<void>;
+
+  // Dynamic Product Categories, Units, Expense Categories, Store Profile & GST Config (Cloud Synced)
+  getProductCategories(): Promise<string[]>;
+  addProductCategory(name: string): Promise<string[]>;
+  getProductUnits(): Promise<{ value: string; label: string }[]>;
+  addProductUnit(value: string, label?: string): Promise<{ value: string; label: string }[]>;
+  getExpenseCategories(): Promise<string[]>;
+  addExpenseCategory(name: string): Promise<string[]>;
+  getStoreProfile(forceRefresh?: boolean): Promise<StoreProfile>;
+  saveStoreProfile(profile: StoreProfile): Promise<StoreProfile>;
+  getGstSettings(): Promise<{ homeStateCode: string | null; hsnMap: Record<string, CategoryHsnConfig> }>;
+  saveGstSettings(settings: { homeStateCode?: string | null; hsnMap?: Record<string, CategoryHsnConfig> }): Promise<void>;
+  getAppSettings(): Promise<AppDocumentSettings>;
+  saveAppSettings(settings: Partial<AppDocumentSettings>): Promise<AppDocumentSettings>;
 
   // Cache Management
   invalidateCache(entity?: CacheEntity): void;
@@ -2356,6 +2386,334 @@ class SupabaseDataServiceImpl implements IDataService {
       'Site',
       deletedSite ? `${deletedSite.siteName} (${deletedSite.clientName})` : id
     );
+  }
+
+  // ==========================================
+  // DYNAMIC PRODUCT CATEGORIES (pcat_ in store_profile)
+  // ==========================================
+  async getProductCategories(): Promise<string[]> {
+    this.ensureAuthenticated();
+    const defaults = [
+      'Chandeliers',
+      'COB & Downlights',
+      'Track Lighting',
+      'Strip & Profile Lights',
+      'Drivers & Power',
+      'Outdoor & Facade',
+      'Decorative Pendants',
+      'Switches & Automation',
+      'Bulbs & Tubes',
+      'Conduit',
+      'Modular Box',
+      'Fan',
+      'Other Fixtures',
+    ];
+
+    const mergedMap = new Map<string, string>();
+    defaults.forEach(c => mergedMap.set(c.toLowerCase(), c));
+
+    try {
+      const customDocs = await this.fetchProfileDocs<{ id: string; name: string; createdAt: string }>('pcat_');
+      customDocs.forEach(doc => {
+        const clean = (doc?.name || '').trim();
+        if (clean && !mergedMap.has(clean.toLowerCase())) {
+          mergedMap.set(clean.toLowerCase(), clean);
+        }
+      });
+    } catch {
+      // ignore if fetch fails
+    }
+
+    if (this.cache.products) {
+      this.cache.products.forEach(p => {
+        const clean = (p.category || '').trim();
+        if (clean && !mergedMap.has(clean.toLowerCase())) {
+          mergedMap.set(clean.toLowerCase(), clean);
+        }
+      });
+    }
+
+    return Array.from(mergedMap.values());
+  }
+
+  async addProductCategory(name: string): Promise<string[]> {
+    this.ensureAuthenticated();
+    const clean = name.trim();
+    if (!clean) throw new Error('Category name cannot be empty.');
+    const slug = clean.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+    const id = `pcat_${slug || Date.now()}`;
+    const doc = { id, name: clean, createdAt: new Date().toISOString() };
+    const supabase = getRequiredSupabase();
+    const { error } = await supabase
+      .from('store_profile')
+      .upsert(this.toProfileRow(id, clean, 'Product Category', '', doc));
+    if (error) {
+      throw new Error(`Failed to save category: ${error.message}`);
+    }
+    return this.getProductCategories();
+  }
+
+  async getProductUnits(): Promise<{ value: string; label: string }[]> {
+    this.ensureAuthenticated();
+    const defaults: { value: string; label: string }[] = [
+      { value: 'pcs', label: 'Pieces (pcs)' },
+      { value: 'meters', label: 'Meters (m)' },
+      { value: 'rolls', label: 'Rolls (5m/10m)' },
+      { value: 'sets', label: 'Sets' },
+      { value: 'boxes', label: 'Boxes' },
+    ];
+    const map = new Map<string, { value: string; label: string }>();
+    defaults.forEach(u => map.set(u.value.toLowerCase(), u));
+
+    try {
+      const docs = await this.fetchProfileDocs<{ id: string; value: string; label: string; createdAt: string }>('punit_');
+      docs.forEach(d => {
+        const val = (d?.value || '').trim();
+        if (val && !map.has(val.toLowerCase())) {
+          map.set(val.toLowerCase(), { value: val, label: (d.label || val).trim() });
+        }
+      });
+    } catch {
+      // ignore
+    }
+
+    if (this.cache.products) {
+      this.cache.products.forEach(p => {
+        const val = (p.unit || '').trim();
+        if (val && !map.has(val.toLowerCase())) {
+          map.set(val.toLowerCase(), { value: val, label: val });
+        }
+      });
+    }
+    return Array.from(map.values());
+  }
+
+  async addProductUnit(value: string, label?: string): Promise<{ value: string; label: string }[]> {
+    this.ensureAuthenticated();
+    const cleanVal = value.trim();
+    if (!cleanVal) throw new Error('Unit name cannot be empty.');
+    const cleanLabel = (label || cleanVal).trim();
+    const slug = cleanVal.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+    const id = `punit_${slug || Date.now()}`;
+    const doc = { id, value: cleanVal, label: cleanLabel, createdAt: new Date().toISOString() };
+    const supabase = getRequiredSupabase();
+    const { error } = await supabase
+      .from('store_profile')
+      .upsert(this.toProfileRow(id, cleanLabel, 'Product Unit', '', doc));
+    if (error) {
+      throw new Error(`Failed to save unit: ${error.message}`);
+    }
+    return this.getProductUnits();
+  }
+
+  async getExpenseCategories(): Promise<string[]> {
+    this.ensureAuthenticated();
+    const defaults = [
+      'Showroom Rent',
+      'Electricity & Utilities',
+      'Staff Wages',
+      'Logistics & Freight',
+      'Marketing & Ads',
+      'Display & Maintenance',
+      'Tea & Refreshments',
+      'Misc Store Supplies',
+    ];
+    const map = new Map<string, string>();
+    defaults.forEach(c => map.set(c.toLowerCase(), c));
+
+    try {
+      const docs = await this.fetchProfileDocs<{ id: string; name: string; createdAt: string }>('ecat_');
+      docs.forEach(d => {
+        const clean = (d?.name || '').trim();
+        if (clean && !map.has(clean.toLowerCase())) {
+          map.set(clean.toLowerCase(), clean);
+        }
+      });
+    } catch {
+      // ignore
+    }
+
+    if (this.cache.expenses) {
+      this.cache.expenses.forEach(ex => {
+        const clean = (ex.category || '').trim();
+        if (clean && !map.has(clean.toLowerCase())) {
+          map.set(clean.toLowerCase(), clean);
+        }
+      });
+    }
+    return Array.from(map.values());
+  }
+
+  async addExpenseCategory(name: string): Promise<string[]> {
+    this.ensureAuthenticated();
+    const clean = name.trim();
+    if (!clean) throw new Error('Expense category name cannot be empty.');
+    const slug = clean.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+    const id = `ecat_${slug || Date.now()}`;
+    const doc = { id, name: clean, createdAt: new Date().toISOString() };
+    const supabase = getRequiredSupabase();
+    const { error } = await supabase
+      .from('store_profile')
+      .upsert(this.toProfileRow(id, clean, 'Expense Category', '', doc));
+    if (error) {
+      throw new Error(`Failed to save expense category: ${error.message}`);
+    }
+    return this.getExpenseCategories();
+  }
+
+  async getStoreProfile(_forceRefresh = false): Promise<StoreProfile> {
+    this.ensureAuthenticated();
+    const supabase = getRequiredSupabase();
+    try {
+      const { data, error } = await supabase
+        .from('store_profile')
+        .select('id, name, tagline, gstin, phone, email, address')
+        .eq('id', 'default')
+        .maybeSingle();
+
+      if (!error && data) {
+        const profile: StoreProfile = {
+          name: data.name || DEFAULT_STORE_PROFILE.name,
+          tagline: data.tagline || DEFAULT_STORE_PROFILE.tagline,
+          gstin: data.gstin || DEFAULT_STORE_PROFILE.gstin,
+          phone: data.phone || DEFAULT_STORE_PROFILE.phone,
+          email: data.email || DEFAULT_STORE_PROFILE.email,
+          address: data.address || DEFAULT_STORE_PROFILE.address,
+        };
+        setCachedStoreProfile(profile);
+        return profile;
+      }
+    } catch {
+      // ignore network error and use cached
+    }
+    return getCachedStoreProfile();
+  }
+
+  async saveStoreProfile(profile: StoreProfile): Promise<StoreProfile> {
+    this.ensureAdminRole('update showroom profile');
+    const clean: StoreProfile = {
+      name: profile.name.trim() || DEFAULT_STORE_PROFILE.name,
+      tagline: profile.tagline.trim(),
+      gstin: profile.gstin.trim().toUpperCase(),
+      phone: profile.phone.trim(),
+      email: profile.email.trim(),
+      address: profile.address.trim(),
+    };
+    setCachedStoreProfile(clean);
+
+    const supabase = getRequiredSupabase();
+    const { error } = await supabase.from('store_profile').upsert(
+      {
+        id: 'default',
+        name: clean.name,
+        tagline: clean.tagline,
+        gstin: clean.gstin,
+        phone: clean.phone,
+        email: clean.email,
+        address: clean.address,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+    if (error) {
+      throw new Error(`Failed to save showroom profile to cloud database: ${error.message}`);
+    }
+    return clean;
+  }
+
+  async getGstSettings(): Promise<{ homeStateCode: string | null; hsnMap: Record<string, CategoryHsnConfig> }> {
+    this.ensureAuthenticated();
+    const supabase = getRequiredSupabase();
+    try {
+      const { data, error } = await supabase
+        .from('store_profile')
+        .select('address')
+        .eq('id', 'cfg_gst_settings')
+        .maybeSingle();
+
+      if (!error && data?.address) {
+        const parsed = JSON.parse(data.address) as {
+          homeStateCode?: string | null;
+          hsnMap?: Record<string, CategoryHsnConfig>;
+        };
+        const mergedHsn = { ...DEFAULT_CATEGORY_HSN, ...(parsed.hsnMap || {}) };
+        saveCategoryHsnMap(mergedHsn);
+        if (parsed.homeStateCode !== undefined) {
+          saveHomeStateOverride(parsed.homeStateCode);
+        }
+        return { homeStateCode: parsed.homeStateCode ?? null, hsnMap: mergedHsn };
+      }
+    } catch {
+      // ignore
+    }
+    return { homeStateCode: null, hsnMap: { ...DEFAULT_CATEGORY_HSN } };
+  }
+
+  async saveGstSettings(settings: {
+    homeStateCode?: string | null;
+    hsnMap?: Record<string, CategoryHsnConfig>;
+  }): Promise<void> {
+    this.ensureAdminRole('update GST configuration');
+    const current = await this.getGstSettings();
+    const next = {
+      homeStateCode: settings.homeStateCode !== undefined ? settings.homeStateCode : current.homeStateCode,
+      hsnMap: settings.hsnMap !== undefined ? settings.hsnMap : current.hsnMap,
+    };
+    saveCategoryHsnMap(next.hsnMap);
+    saveHomeStateOverride(next.homeStateCode);
+
+    const supabase = getRequiredSupabase();
+    const { error } = await supabase
+      .from('store_profile')
+      .upsert(this.toProfileRow('cfg_gst_settings', 'GST Configuration', 'HSN & Home State', '', next));
+    if (error) {
+      throw new Error(`Failed to save GST settings to cloud database: ${error.message}`);
+    }
+  }
+
+  async getAppSettings(): Promise<AppDocumentSettings> {
+    this.ensureAuthenticated();
+    const supabase = getRequiredSupabase();
+    try {
+      const { data, error } = await supabase
+        .from('store_profile')
+        .select('address')
+        .eq('id', 'cfg_app_settings')
+        .maybeSingle();
+
+      if (!error && data?.address) {
+        const parsed = JSON.parse(data.address) as Partial<AppDocumentSettings>;
+        const merged: AppDocumentSettings = {
+          ...DEFAULT_APP_SETTINGS,
+          ...parsed,
+        };
+        setCachedAppSettings(merged);
+        return merged;
+      }
+    } catch {
+      // ignore
+    }
+    return getCachedAppSettings();
+  }
+
+  async saveAppSettings(settings: Partial<AppDocumentSettings>): Promise<AppDocumentSettings> {
+    this.ensureAdminRole('update app settings');
+    const current = await this.getAppSettings();
+    const next: AppDocumentSettings = {
+      ...current,
+      ...settings,
+      adminTimeoutMinutes: Math.max(1, Math.round(settings.adminTimeoutMinutes ?? current.adminTimeoutMinutes)),
+    };
+    setCachedAppSettings(next);
+
+    const supabase = getRequiredSupabase();
+    const { error } = await supabase
+      .from('store_profile')
+      .upsert(this.toProfileRow('cfg_app_settings', 'App & Document Settings', 'Timeout & Terms', '', next));
+    if (error) {
+      throw new Error(`Failed to save app settings to cloud database: ${error.message}`);
+    }
+    return next;
   }
 
   // ==========================================
