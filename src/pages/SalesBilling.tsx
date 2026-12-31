@@ -26,7 +26,7 @@ import { Input } from '../components/ui/Input';
 import { Table, type TableColumn } from '../components/ui/Table';
 import { ConfirmModal } from '../components/ui/ConfirmModal';
 import { dataService } from '../services/dataService';
-import type { Product, Customer, Sale, SaleItem, Quotation } from '../types';
+import type { Product, ProductPriceLot, Customer, Sale, SaleItem, Quotation } from '../types';
 import { SaleCheckoutModal } from '../crud/SaleCheckoutModal';
 import { InvoicePrintModal } from '../crud/InvoicePrintModal';
 import { DeleteRecordModal } from '../crud/DeleteRecordModal';
@@ -37,6 +37,9 @@ import { CustomerDetailsModal } from '../crud/CustomerDetailsModal';
 import { WhatsAppComposeModal } from '../crud/WhatsAppComposeModal';
 import { buildPendingPaymentWhatsAppMessage } from '../utils/whatsapp';
 import { useAuth } from '../context/AuthContext';
+import { Modal } from '../components/ui/Modal';
+import { PriceLotsBadge } from '../components/common/PriceLotsBadge';
+import { getSellableRateOptions, formatSellingPriceDisplay } from '../utils/priceLots';
 
 export const SalesBilling: React.FC = () => {
   const { isAdmin } = useAuth();
@@ -83,6 +86,7 @@ export const SalesBilling: React.FC = () => {
   const [saleForReceivePayment, setSaleForReceivePayment] = useState<Sale | null>(null);
   const [customerForDetails, setCustomerForDetails] = useState<Customer | null>(null);
   const [saleForWhatsApp, setSaleForWhatsApp] = useState<Sale | null>(null);
+  const [productForLotPick, setProductForLotPick] = useState<Product | null>(null);
 
   // Pending Tab Filters
   const [pendingFilter, setPendingFilter] = useState<'ALL' | 'PARTIAL' | 'PENDING'>('ALL');
@@ -179,17 +183,25 @@ export const SalesBilling: React.FC = () => {
     }
   }, [location.state]);
 
-  const handleAddToCart = (product: Product) => {
-    if (product.stockQuantity <= 0) {
-      showNotice('Item Out of Stock', `Cannot add "${product.name}" - Item is currently out of stock!`, 'warning');
+  const getCartLineKey = (item: Pick<SaleItem, 'productId' | 'lotId' | 'unitPrice'>) =>
+    `${item.productId}::${item.lotId || ''}::${Number(item.unitPrice || 0).toFixed(2)}`;
+
+  const addLotToCart = (product: Product, lot: ProductPriceLot) => {
+    const lotKey = getCartLineKey({ productId: product.id, lotId: lot.id, unitPrice: lot.sellingPrice });
+    const existingIndex = cart.findIndex(item => getCartLineKey(item) === lotKey);
+    const totalProdQtyInCart = cart
+      .filter(i => i.productId === product.id)
+      .reduce((s, i) => s + i.quantity, 0);
+
+    if (totalProdQtyInCart >= product.stockQuantity) {
+      showNotice('Stock Limit Reached', `Cannot add more than total available stock (${product.stockQuantity} ${product.unit})!`, 'warning');
       return;
     }
 
-    const existingIndex = cart.findIndex(item => item.productId === product.id);
     if (existingIndex > -1) {
       const existing = cart[existingIndex];
-      if (existing.quantity >= product.stockQuantity) {
-        showNotice('Stock Limit Reached', `Cannot add more than available stock (${product.stockQuantity} ${product.unit})!`, 'warning');
+      if (existing.quantity >= lot.quantity) {
+        showNotice('Lot Stock Limit Reached', `Only ${lot.quantity} ${product.unit} available at ₹${lot.sellingPrice.toLocaleString('en-IN')}.`, 'warning');
         return;
       }
       const updated = [...cart];
@@ -203,32 +215,70 @@ export const SalesBilling: React.FC = () => {
           productId: product.id,
           productName: product.name,
           sku: product.sku,
-          unitPrice: product.sellingPrice,
-          costPrice: product.costPrice,
+          unitPrice: lot.sellingPrice,
+          costPrice: lot.costPrice,
           quantity: 1,
           unit: product.unit,
-          total: product.sellingPrice,
+          total: lot.sellingPrice,
+          lotId: lot.id,
         }
       ]);
     }
   };
 
-  const handleUpdateQuantity = (productId: string, delta: number) => {
-    const product = products.find(p => p.id === productId);
-    const existingIndex = cart.findIndex(item => item.productId === productId);
-    if (existingIndex === -1) return;
-
-    const currentQty = cart[existingIndex].quantity;
-    const newQty = currentQty + delta;
-
-    if (newQty <= 0) {
-      setCart(cart.filter(item => item.productId !== productId));
+  const handleAddToCart = (product: Product) => {
+    if (product.stockQuantity <= 0) {
+      showNotice('Item Out of Stock', `Cannot add "${product.name}" - Item is currently out of stock!`, 'warning');
       return;
     }
 
-    if (product && newQty > product.stockQuantity) {
-      showNotice('Stock Limit Reached', `Cannot exceed available stock of ${product.stockQuantity} ${product.unit}!`, 'warning');
+    const rateOptions = getSellableRateOptions(product);
+    if (rateOptions.length > 1) {
+      setProductForLotPick(product);
       return;
+    }
+
+    const singleLot: ProductPriceLot = rateOptions[0] || {
+      id: `lot_base_${product.id}`,
+      costPrice: product.costPrice,
+      sellingPrice: product.sellingPrice,
+      quantity: product.stockQuantity,
+      receivedAt: product.createdAt,
+    };
+    addLotToCart(product, singleLot);
+  };
+
+  const handleUpdateQuantity = (lineKey: string, delta: number) => {
+    const existingIndex = cart.findIndex(item => getCartLineKey(item) === lineKey);
+    if (existingIndex === -1) return;
+
+    const target = cart[existingIndex];
+    const product = products.find(p => p.id === target.productId);
+    const currentQty = target.quantity;
+    const newQty = currentQty + delta;
+
+    if (newQty <= 0) {
+      setCart(cart.filter(item => getCartLineKey(item) !== lineKey));
+      return;
+    }
+
+    if (product && delta > 0) {
+      const rateOptions = getSellableRateOptions(product);
+      const matchedLot = rateOptions.find(
+        l => l.id === target.lotId || Math.abs(l.sellingPrice - target.unitPrice) < 0.01
+      );
+      const maxForLot = matchedLot ? matchedLot.quantity : product.stockQuantity;
+      if (newQty > maxForLot) {
+        showNotice('Rate Stock Limit Reached', `Only ${maxForLot} ${product.unit} available at ₹${target.unitPrice.toLocaleString('en-IN')}!`, 'warning');
+        return;
+      }
+      const totalOtherQty = cart
+        .filter((i, idx) => i.productId === product.id && idx !== existingIndex)
+        .reduce((s, i) => s + i.quantity, 0);
+      if (totalOtherQty + newQty > product.stockQuantity) {
+        showNotice('Stock Limit Reached', `Cannot exceed total available stock of ${product.stockQuantity} ${product.unit}!`, 'warning');
+        return;
+      }
     }
 
     const updated = [...cart];
@@ -237,8 +287,8 @@ export const SalesBilling: React.FC = () => {
     setCart(updated);
   };
 
-  const handleRemoveFromCart = (productId: string) => {
-    setCart(cart.filter(item => item.productId !== productId));
+  const handleRemoveFromCart = (lineKey: string) => {
+    setCart(cart.filter(item => getCartLineKey(item) !== lineKey));
   };
 
   const handleBarcodeScan = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -982,7 +1032,7 @@ export const SalesBilling: React.FC = () => {
                       display: 'flex',
                       flexDirection: 'column',
                       justifyContent: 'space-between',
-                      height: '240px',
+                      minHeight: '240px',
                       boxSizing: 'border-box',
                       transition: 'transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease',
                     }}
@@ -1059,20 +1109,24 @@ export const SalesBilling: React.FC = () => {
                       marginTop: '8px',
                       paddingTop: '8px',
                       borderTop: '1px solid var(--color-neutral-200)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
                     }}>
-                      <span style={{ fontSize: '15px', fontWeight: 800, color: 'var(--color-primary-800)' }}>
-                        ₹{p.sellingPrice.toLocaleString('en-IN')}
-                      </span>
-                      <span style={{
-                        fontSize: '11px',
-                        fontWeight: 700,
-                        color: isOutOfStock ? 'var(--color-danger)' : p.stockQuantity <= p.minStockLevel ? 'var(--color-warning)' : 'var(--color-neutral-600)',
+                      <div style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
                       }}>
-                        {p.stockQuantity} {p.unit}
-                      </span>
+                        <span style={{ fontSize: '14.5px', fontWeight: 800, color: 'var(--color-primary-800)' }}>
+                          {formatSellingPriceDisplay(p)}
+                        </span>
+                        <span style={{
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          color: isOutOfStock ? 'var(--color-danger)' : p.stockQuantity <= p.minStockLevel ? 'var(--color-warning)' : 'var(--color-neutral-600)',
+                        }}>
+                          {p.stockQuantity} {p.unit}
+                        </span>
+                      </div>
+                      <PriceLotsBadge product={p} compact />
                     </div>
                   </div>
                 );
@@ -1123,9 +1177,11 @@ export const SalesBilling: React.FC = () => {
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                  {cart.map((item) => (
+                  {cart.map((item) => {
+                    const lineKey = getCartLineKey(item);
+                    return (
                     <div
-                      key={item.productId}
+                      key={lineKey}
                       style={{
                         padding: '10px 12px',
                         borderRadius: 'var(--radius-md)',
@@ -1146,7 +1202,7 @@ export const SalesBilling: React.FC = () => {
                           </div>
                         </div>
                         <button
-                          onClick={() => handleRemoveFromCart(item.productId)}
+                          onClick={() => handleRemoveFromCart(lineKey)}
                           style={{ border: 'none', background: 'none', color: 'var(--color-danger)', cursor: 'pointer', padding: '2px' }}
                         >
                           <Trash2 size={13} />
@@ -1156,7 +1212,7 @@ export const SalesBilling: React.FC = () => {
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                           <button
-                            onClick={() => handleUpdateQuantity(item.productId, -1)}
+                            onClick={() => handleUpdateQuantity(lineKey, -1)}
                             style={{
                               width: '24px',
                               height: '24px',
@@ -1175,7 +1231,7 @@ export const SalesBilling: React.FC = () => {
                             {item.quantity}
                           </span>
                           <button
-                            onClick={() => handleUpdateQuantity(item.productId, 1)}
+                            onClick={() => handleUpdateQuantity(lineKey, 1)}
                             style={{
                               width: '24px',
                               height: '24px',
@@ -1197,7 +1253,8 @@ export const SalesBilling: React.FC = () => {
                         </span>
                       </div>
                     </div>
-                  ))}
+                  );
+                  })}
                 </div>
               )}
             </div>
@@ -1732,6 +1789,74 @@ export const SalesBilling: React.FC = () => {
         variant={confirmDialog.variant}
         isAlertOnly={confirmDialog.isAlertOnly}
       />
+
+      {productForLotPick && (
+        <Modal
+          isOpen={!!productForLotPick}
+          onClose={() => setProductForLotPick(null)}
+          title={`Select Selling Rate`}
+          subtitle={`${productForLotPick.name} (${productForLotPick.sku})`}
+          maxWidth="440px"
+          footer={
+            <Button variant="outlined" onClick={() => setProductForLotPick(null)} type="button">
+              Cancel
+            </Button>
+          }
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <p style={{ fontSize: '12.5px', color: 'var(--color-neutral-600)' }}>
+              Multiple stock rates are available for this item. Pick which rate to add to the bill:
+            </p>
+            {getSellableRateOptions(productForLotPick).map((lot, idx) => {
+              const inCartQty = cart
+                .filter(
+                  c =>
+                    c.productId === productForLotPick.id &&
+                    (c.lotId === lot.id || Math.abs(c.unitPrice - lot.sellingPrice) < 0.01)
+                )
+                .reduce((s, c) => s + c.quantity, 0);
+              const remainingQty = Math.max(0, lot.quantity - inCartQty);
+
+              return (
+                <button
+                  key={lot.id}
+                  type="button"
+                  disabled={remainingQty <= 0}
+                  onClick={() => {
+                    addLotToCart(productForLotPick, lot);
+                    setProductForLotPick(null);
+                  }}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    padding: '12px 14px',
+                    borderRadius: 'var(--radius-md)',
+                    border: '1.5px solid var(--color-neutral-300)',
+                    backgroundColor: remainingQty <= 0 ? 'var(--color-neutral-100)' : '#FFFFFF',
+                    cursor: remainingQty <= 0 ? 'not-allowed' : 'pointer',
+                    opacity: remainingQty <= 0 ? 0.55 : 1,
+                    textAlign: 'left',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: '16px', fontWeight: 800, color: 'var(--color-primary-800)' }}>
+                      ₹{lot.sellingPrice.toLocaleString('en-IN')} / {productForLotPick.unit}
+                    </div>
+                    <div style={{ fontSize: '11.5px', color: 'var(--color-neutral-600)', marginTop: '2px' }}>
+                      Stock # {idx + 1}: <strong>{lot.quantity} {productForLotPick.unit}</strong> in showroom
+                      {inCartQty > 0 ? ` (${inCartQty} already in cart)` : ''}
+                    </div>
+                  </div>
+                  <Badge variant={remainingQty > 0 ? 'success' : 'neutral'} size="sm">
+                    {remainingQty > 0 ? '+ Add 1' : 'Max in cart'}
+                  </Badge>
+                </button>
+              );
+            })}
+          </div>
+        </Modal>
+      )}
 
       {saleForWhatsApp && (() => {
         const linkedCust = customers.find(

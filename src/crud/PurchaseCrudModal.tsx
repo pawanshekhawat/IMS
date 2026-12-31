@@ -7,6 +7,7 @@ import { Button } from '../components/ui/Button';
 import type { Supplier, Product, Purchase, PurchaseItem } from '../types';
 import { dataService } from '../services/dataService';
 import { getStoreGstProfile, isValidGstin, round2, INDIAN_STATE_CODES } from '../utils/gstEngine';
+import { PriceLotsBadge } from '../components/common/PriceLotsBadge';
 
 interface PurchaseCrudModalProps {
   isOpen: boolean;
@@ -43,6 +44,7 @@ export const PurchaseCrudModal: React.FC<PurchaseCrudModalProps> = ({
   const [selectedProductId, setSelectedProductId] = useState(products[0]?.id || '');
   const [itemQuantity, setItemQuantity] = useState(10);
   const [itemCostPrice, setItemCostPrice] = useState(products[0]?.costPrice || 0);
+  const [itemSellingPrice, setItemSellingPrice] = useState(products[0]?.sellingPrice || 0);
 
   // Sync state when modal opens
   useEffect(() => {
@@ -78,6 +80,7 @@ export const PurchaseCrudModal: React.FC<PurchaseCrudModalProps> = ({
     if (products.length > 0 && (!selectedProductId || !products.some(p => p.id === selectedProductId))) {
       setSelectedProductId(products[0].id);
       setItemCostPrice(products[0].costPrice || 0);
+      setItemSellingPrice(products[0].sellingPrice || 0);
     }
     setError('');
   }, [isOpen, purchaseToEdit]);
@@ -93,6 +96,7 @@ export const PurchaseCrudModal: React.FC<PurchaseCrudModalProps> = ({
     const prod = products.find(p => p.id === prodId);
     if (prod) {
       setItemCostPrice(prod.costPrice);
+      setItemSellingPrice(prod.sellingPrice);
     }
   };
 
@@ -109,11 +113,18 @@ export const PurchaseCrudModal: React.FC<PurchaseCrudModalProps> = ({
     }
 
     const price = itemCostPrice !== undefined && itemCostPrice >= 0 ? itemCostPrice : (prod.costPrice || 0);
-    const existingIndex = items.findIndex(i => i.productId === prod.id);
+    const sellPrice = itemSellingPrice !== undefined && itemSellingPrice >= 0 ? itemSellingPrice : (prod.sellingPrice || 0);
+    const existingIndex = items.findIndex(
+      i =>
+        i.productId === prod.id &&
+        Math.abs(i.costPrice - price) < 0.01 &&
+        Math.abs((i.sellingPrice ?? prod.sellingPrice) - sellPrice) < 0.01
+    );
     if (existingIndex > -1) {
       const updated = [...items];
       updated[existingIndex].quantity += itemQuantity;
       updated[existingIndex].costPrice = price;
+      updated[existingIndex].sellingPrice = sellPrice;
       updated[existingIndex].total = round2(updated[existingIndex].quantity * price);
       setItems(updated);
     } else {
@@ -123,6 +134,7 @@ export const PurchaseCrudModal: React.FC<PurchaseCrudModalProps> = ({
           productId: prod.id,
           productName: prod.name,
           costPrice: price,
+          sellingPrice: sellPrice,
           quantity: itemQuantity,
           unit: prod.unit || 'pcs',
           total: round2(price * itemQuantity),
@@ -311,7 +323,7 @@ export const PurchaseCrudModal: React.FC<PurchaseCrudModalProps> = ({
             Add Products to Purchase Order
           </span>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr auto', gap: '10px', alignItems: 'end' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr 0.8fr auto', gap: '10px', alignItems: 'end' }}>
             <Select
               label="Select Item"
               value={selectedProductId || (products[0]?.id ?? '')}
@@ -325,6 +337,14 @@ export const PurchaseCrudModal: React.FC<PurchaseCrudModalProps> = ({
               step="0.01"
               value={itemCostPrice}
               onChange={(e) => setItemCostPrice(Number(e.target.value))}
+            />
+            <Input
+              label="Sell Price / MRP (₹)"
+              type="number"
+              min="0"
+              step="0.01"
+              value={itemSellingPrice}
+              onChange={(e) => setItemSellingPrice(Number(e.target.value))}
             />
             <Input
               label="Order Qty"
@@ -343,6 +363,16 @@ export const PurchaseCrudModal: React.FC<PurchaseCrudModalProps> = ({
               Add
             </Button>
           </div>
+          {(() => {
+            const activeProd = products.find(p => p.id === (selectedProductId || products[0]?.id));
+            if (!activeProd) return null;
+            return (
+              <div style={{ fontSize: '11.5px', color: 'var(--color-neutral-600)' }}>
+                Current catalog rate: Cost ₹{activeProd.costPrice.toLocaleString('en-IN')} • MRP ₹{activeProd.sellingPrice.toLocaleString('en-IN')}. Change Cost/Sell Price above if this refill arrived at a hiked rate — older stock stays at its old rate automatically.
+                <PriceLotsBadge product={activeProd} showCost />
+              </div>
+            );
+          })()}
         </div>
 
         {/* Items Table */}
@@ -358,6 +388,7 @@ export const PurchaseCrudModal: React.FC<PurchaseCrudModalProps> = ({
               <tr style={{ backgroundColor: 'var(--color-neutral-200)', borderBottom: '1px solid var(--color-neutral-300)' }}>
                 <th style={{ padding: '8px 12px', fontSize: '12px' }}>Product</th>
                 <th style={{ padding: '8px 12px', fontSize: '12px', textAlign: 'right' }}>Cost</th>
+                <th style={{ padding: '8px 12px', fontSize: '12px', textAlign: 'right' }}>Sell MRP</th>
                 <th style={{ padding: '8px 12px', fontSize: '12px', textAlign: 'center' }}>Qty</th>
                 <th style={{ padding: '8px 12px', fontSize: '12px', textAlign: 'right' }}>Total</th>
                 <th style={{ padding: '8px 12px', width: '40px' }}></th>
@@ -366,7 +397,7 @@ export const PurchaseCrudModal: React.FC<PurchaseCrudModalProps> = ({
             <tbody>
               {items.length === 0 ? (
                 <tr>
-                  <td colSpan={5} style={{ padding: '20px', textAlign: 'center', color: 'var(--color-neutral-500)', fontSize: '13px' }}>
+                  <td colSpan={6} style={{ padding: '20px', textAlign: 'center', color: 'var(--color-neutral-500)', fontSize: '13px' }}>
                     No products added yet. Pick items above to add.
                   </td>
                 </tr>
@@ -375,6 +406,9 @@ export const PurchaseCrudModal: React.FC<PurchaseCrudModalProps> = ({
                   <tr key={idx} style={{ borderBottom: '1px solid var(--color-neutral-250)' }}>
                     <td style={{ padding: '9px 12px', fontSize: '13px', fontWeight: 600 }}>{item.productName}</td>
                     <td style={{ padding: '9px 12px', fontSize: '13px', textAlign: 'right' }}>₹{item.costPrice}</td>
+                    <td style={{ padding: '9px 12px', fontSize: '13px', textAlign: 'right', color: 'var(--color-primary-800)', fontWeight: 600 }}>
+                      {item.sellingPrice !== undefined ? `₹${item.sellingPrice}` : '—'}
+                    </td>
                     <td style={{ padding: '9px 12px', fontSize: '13px', textAlign: 'center' }}>{item.quantity} {item.unit}</td>
                     <td style={{ padding: '9px 12px', fontSize: '13px', textAlign: 'right', fontWeight: 700 }}>₹{item.total.toLocaleString('en-IN')}</td>
                     <td style={{ padding: '9px 12px', textAlign: 'center' }}>

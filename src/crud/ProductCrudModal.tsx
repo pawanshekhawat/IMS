@@ -14,6 +14,8 @@ import { Select } from '../components/ui/Select';
 import { Button } from '../components/ui/Button';
 import type { Product, Supplier } from '../types';
 import { dataService } from '../services/dataService';
+import { getEffectivePriceLots } from '../utils/priceLots';
+import { PriceLotsBadge } from '../components/common/PriceLotsBadge';
 
 interface ProductCrudModalProps {
   isOpen: boolean;
@@ -621,6 +623,25 @@ export const ProductCrudModal: React.FC<ProductCrudModalProps> = ({
         </div>
 
         {/* Pricing */}
+        {productToEdit && getEffectivePriceLots(productToEdit).length > 1 && (
+          <div style={{
+            padding: '10px 14px',
+            borderRadius: 'var(--radius-md)',
+            backgroundColor: '#FFFBEB',
+            border: '1px solid #FDE68A',
+            fontSize: '12px',
+            color: '#92400E',
+          }}>
+            <div style={{ fontWeight: 800 }}>
+              Active Stock by Price Lot ({getEffectivePriceLots(productToEdit).length} rates):
+            </div>
+            <PriceLotsBadge product={productToEdit} showCost />
+            <div style={{ marginTop: '4px', fontSize: '11px', opacity: 0.9 }}>
+              Use "Adjust Stock" or "Purchase Orders" to add stock at a new rate without changing existing lot prices.
+            </div>
+          </div>
+        )}
+
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
           <Input
             label="Wholesale Cost Price (₹)"

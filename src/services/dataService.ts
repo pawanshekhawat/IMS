@@ -4,6 +4,7 @@ import { rateLimiter } from './rateLimiter';
 import { auditService } from './auditService';
 import type { 
   Product, 
+  ProductPriceLot,
   Customer, 
   Supplier, 
   Sale, 
@@ -21,6 +22,11 @@ import type {
   ManagedSite,
   StoreProfile
 } from '../types';
+import {
+  getEffectivePriceLots,
+  applyLotStockIn,
+  applyLotStockOut,
+} from '../utils/priceLots';
 import {
   DEFAULT_STORE_PROFILE,
   DEFAULT_APP_SETTINGS,
@@ -100,7 +106,13 @@ export interface IDataService {
 
   // Stock Adjustments
   getStockMovements(forceRefresh?: boolean): Promise<StockMovement[]>;
-  adjustStock(productId: string, quantityChange: number, type: 'IN' | 'OUT' | 'ADJUSTMENT' | 'DAMAGE', reason: string): Promise<void>;
+  adjustStock(
+    productId: string,
+    quantityChange: number,
+    type: 'IN' | 'OUT' | 'ADJUSTMENT' | 'DAMAGE',
+    reason: string,
+    options?: { costPrice?: number; sellingPrice?: number; lotId?: string }
+  ): Promise<void>;
 
   // Stats & Stock Alerts
   getDashboardStats(): Promise<DashboardStats>;
@@ -281,6 +293,41 @@ class SupabaseDataServiceImpl implements IDataService {
     }
   }
 
+  private sanitizeProductForRole(p: Product): Product {
+    if (this.getActiveRole() === 'staff') {
+      return {
+        ...p,
+        costPrice: 0,
+        priceLots: p.priceLots?.map(l => ({ ...l, costPrice: 0 })),
+      };
+    }
+    return { ...p };
+  }
+
+  private async saveProductLots(productId: string, productName: string, lots: ProductPriceLot[]): Promise<void> {
+    const supabase = getRequiredSupabase();
+    const docId = `plot_${productId}`;
+    const cleanLots = lots.filter(l => Number(l.quantity) > 0);
+
+    if (cleanLots.length === 0) {
+      await supabase.from('store_profile').delete().eq('id', docId).then(() => undefined, () => undefined);
+      return;
+    }
+
+    const payload = {
+      id: docId,
+      productId,
+      lots: cleanLots,
+      createdAt: cleanLots[0]?.receivedAt || new Date().toISOString(),
+    };
+    const { error } = await supabase
+      .from('store_profile')
+      .upsert(this.toProfileRow(docId, productName, 'Price Lots', '', payload));
+    if (error) {
+      console.warn(`Could not persist price lots for ${productId}:`, error.message);
+    }
+  }
+
   // ==========================================
   // PRODUCTS (Live Supabase Cloud Database + In-Memory Cache)
   // ==========================================
@@ -288,52 +335,72 @@ class SupabaseDataServiceImpl implements IDataService {
     this.ensureAuthenticated();
 
     if (!forceRefresh && this.cache.products !== null) {
-      if (this.getActiveRole() === 'staff') {
-        return this.cache.products.map(p => ({ ...p, costPrice: 0 }));
-      }
-      return [...this.cache.products];
+      return this.cache.products.map(p => this.sanitizeProductForRole(p));
     }
 
     const supabase = getRequiredSupabase();
-    const { data, error } = await supabase
-      .from('products')
-      .select('*')
-      .order('created_at', { ascending: false });
+    const [prodResult, lotDocs] = await Promise.all([
+      supabase
+        .from('products')
+        .select('*')
+        .order('created_at', { ascending: false }),
+      this.fetchProfileDocs<{ id: string; productId: string; lots: ProductPriceLot[]; createdAt: string }>('plot_').catch(() => []),
+    ]);
 
+    const { data, error } = prodResult;
     if (error) {
       console.error('Supabase getProducts error:', error);
       throw new Error(`Failed to load products from cloud database: ${error.message}`);
     }
 
-    const rawList = (data || []).map(p => this.mapProductFromDb(p));
-    this.cache.products = rawList;
-
-    if (this.getActiveRole() === 'staff') {
-      return rawList.map(p => ({
-        ...p,
-        costPrice: 0,
-      }));
+    const lotsByProdId = new Map<string, ProductPriceLot[]>();
+    for (const doc of lotDocs) {
+      const pid = doc.productId || doc.id.replace(/^plot_/, '');
+      if (pid && Array.isArray(doc.lots)) {
+        lotsByProdId.set(pid, doc.lots);
+      }
     }
 
-    return [...rawList];
+    const rawList = (data || []).map(row => {
+      const mapped = this.mapProductFromDb(row);
+      const lots = lotsByProdId.get(mapped.id);
+      if (lots && lots.length > 0) {
+        mapped.priceLots = lots;
+      }
+      return mapped;
+    });
+    this.cache.products = rawList;
+
+    return rawList.map(p => this.sanitizeProductForRole(p));
   }
 
   async getProductById(id: string): Promise<Product | undefined> {
     this.ensureAuthenticated();
+    const raw = await this.getRawProductById(id);
+    return raw ? this.sanitizeProductForRole(raw) : undefined;
+  }
 
+  private async getRawProductById(id: string): Promise<Product | undefined> {
     if (this.cache.products !== null) {
       const found = this.cache.products.find(p => p.id === id);
       if (found) {
-        return this.getActiveRole() === 'staff' ? { ...found, costPrice: 0 } : { ...found };
+        return { ...found, priceLots: found.priceLots ? found.priceLots.map(l => ({ ...l })) : undefined };
       }
     }
 
     const supabase = getRequiredSupabase();
-    const { data, error } = await supabase
-      .from('products')
-      .select('*')
-      .eq('id', id)
-      .maybeSingle();
+    const [{ data, error }, { data: lotRow }] = await Promise.all([
+      supabase
+        .from('products')
+        .select('*')
+        .eq('id', id)
+        .maybeSingle(),
+      supabase
+        .from('store_profile')
+        .select('address')
+        .eq('id', `plot_${id}`)
+        .maybeSingle(),
+    ]);
 
     if (error) {
       console.error('Supabase getProductById error:', error);
@@ -343,13 +410,20 @@ class SupabaseDataServiceImpl implements IDataService {
     if (!data) return undefined;
 
     const prod = this.mapProductFromDb(data);
+    if (lotRow?.address) {
+      try {
+        const parsed = JSON.parse(lotRow.address) as { lots?: ProductPriceLot[] };
+        if (Array.isArray(parsed.lots) && parsed.lots.length > 0) {
+          prod.priceLots = parsed.lots;
+        }
+      } catch {
+        // ignore malformed lot doc
+      }
+    }
     if (this.cache.products && !this.cache.products.some(p => p.id === prod.id)) {
       this.cache.products = [prod, ...this.cache.products];
     }
 
-    if (this.getActiveRole() === 'staff') {
-      return { ...prod, costPrice: 0 };
-    }
     return prod;
   }
 
@@ -391,7 +465,7 @@ class SupabaseDataServiceImpl implements IDataService {
 
   async updateProduct(id: string, updates: Partial<Product>): Promise<Product> {
     this.ensureAuthenticated();
-    const existing = await this.getProductById(id);
+    const existing = await this.getRawProductById(id);
     if (!existing) {
       throw new Error(`Product with ID ${id} not found in cloud database.`);
     }
@@ -400,9 +474,35 @@ class SupabaseDataServiceImpl implements IDataService {
     const minStock = updates.minStockLevel !== undefined ? updates.minStockLevel : existing.minStockLevel;
     const status = updatedQty <= 0 ? 'out_of_stock' : updatedQty <= minStock ? 'low_stock' : 'in_stock';
 
+    // If product has 0 or 1 lot and caller didn't supply explicit priceLots, keep that single lot in sync
+    let nextLots = updates.priceLots !== undefined ? updates.priceLots : existing.priceLots;
+    let shouldSyncLots = updates.priceLots !== undefined;
+    if (
+      updates.priceLots === undefined &&
+      (!existing.priceLots || existing.priceLots.length <= 1) &&
+      (updates.costPrice !== undefined || updates.sellingPrice !== undefined || updates.stockQuantity !== undefined)
+    ) {
+      const nextCost = updates.costPrice !== undefined ? updates.costPrice : existing.costPrice;
+      const nextSell = updates.sellingPrice !== undefined ? updates.sellingPrice : existing.sellingPrice;
+      if (updatedQty <= 0) {
+        nextLots = [];
+      } else {
+        const baseLot = existing.priceLots?.[0];
+        nextLots = [{
+          id: baseLot?.id || `lot_base_${id}`,
+          costPrice: nextCost,
+          sellingPrice: nextSell,
+          quantity: updatedQty,
+          receivedAt: baseLot?.receivedAt || existing.createdAt,
+        }];
+      }
+      shouldSyncLots = true;
+    }
+
     const updatedProduct: Product = {
       ...existing,
       ...updates,
+      priceLots: nextLots,
       status,
       updatedAt: new Date().toISOString(),
     };
@@ -425,6 +525,10 @@ class SupabaseDataServiceImpl implements IDataService {
       }
       console.error('Supabase updateProduct error:', error);
       throw new Error(`Failed to update product in cloud database: ${error.message}`);
+    }
+
+    if (shouldSyncLots && nextLots !== undefined) {
+      await this.saveProductLots(id, updatedProduct.name, nextLots);
     }
 
     return updatedProduct;
@@ -452,6 +556,9 @@ class SupabaseDataServiceImpl implements IDataService {
       console.error('Supabase deleteProduct error:', error);
       throw new Error(`Failed to delete product from cloud database: ${error.message}`);
     }
+
+    // Best-effort cleanup of stored price lots document
+    await supabase.from('store_profile').delete().eq('id', `plot_${id}`).then(() => undefined, () => undefined);
 
     auditService.logActivity(
       'DELETE',
@@ -855,39 +962,80 @@ class SupabaseDataServiceImpl implements IDataService {
       throw new Error(`Failed to save invoice in cloud database: ${insertError.message}`);
     }
 
-    // 2. Deduct Stock for sold items (aggregated by productId, bypassing manual single-item rate limit)
-    const qtyByProduct = new Map<string, number>();
+    // 2. Deduct Stock for sold items per price lot (sequential within same productId, batched across distinct products)
+    type LotDeductionTask = {
+      productId: string;
+      qty: number;
+      lotId?: string;
+      sellingPrice: number;
+      costPrice: number;
+    };
+    const groupedByKey = new Map<string, LotDeductionTask>();
     for (const item of sale.items) {
-      qtyByProduct.set(item.productId, (qtyByProduct.get(item.productId) || 0) + item.quantity);
+      const key = `${item.productId}::${item.lotId || ''}::${Number(item.unitPrice || 0).toFixed(2)}::${Number(item.costPrice || 0).toFixed(2)}`;
+      const existing = groupedByKey.get(key);
+      if (existing) {
+        existing.qty += item.quantity;
+      } else {
+        groupedByKey.set(key, {
+          productId: item.productId,
+          qty: item.quantity,
+          lotId: item.lotId,
+          sellingPrice: item.unitPrice,
+          costPrice: item.costPrice,
+        });
+      }
     }
 
-    const appliedAdjustments: Array<{ productId: string; previousStock: number; newStock: number; movementId: string }> = [];
-    const productEntries = Array.from(qtyByProduct.entries());
+    const tasksByProduct = new Map<string, LotDeductionTask[]>();
+    for (const task of groupedByKey.values()) {
+      const list = tasksByProduct.get(task.productId) || [];
+      list.push(task);
+      tasksByProduct.set(task.productId, list);
+    }
+
+    const appliedAdjustments: Array<{
+      productId: string;
+      previousStock: number;
+      newStock: number;
+      previousCostPrice: number;
+      previousSellingPrice: number;
+      previousLots: ProductPriceLot[];
+      movementId: string;
+    }> = [];
+    const productQueues = Array.from(tasksByProduct.entries());
     const BATCH_SIZE = 5;
 
     try {
-      for (let i = 0; i < productEntries.length; i += BATCH_SIZE) {
-        const batch = productEntries.slice(i, i + BATCH_SIZE);
+      for (let i = 0; i < productQueues.length; i += BATCH_SIZE) {
+        const batch = productQueues.slice(i, i + BATCH_SIZE);
         const settled = await Promise.allSettled(
-          batch.map(([productId, totalQty]) =>
-            this.applyStockAdjustment(
-              productId,
-              -totalQty,
-              'OUT',
-              `Sold on Invoice #${invoiceNumber}`,
-              sale.id
-            )
-          )
+          batch.map(async ([productId, tasks]) => {
+            const perProductResults = [];
+            for (const task of tasks) {
+              const adj = await this.applyStockAdjustment(
+                productId,
+                -task.qty,
+                'OUT',
+                `Sold on Invoice #${invoiceNumber}`,
+                sale.id,
+                {
+                  lotId: task.lotId,
+                  sellingPrice: task.sellingPrice,
+                  costPrice: task.costPrice > 0 ? task.costPrice : undefined,
+                }
+              );
+              if (adj) perProductResults.push(adj);
+            }
+            return perProductResults;
+          })
         );
         let firstRejection: unknown = null;
         for (const outcome of settled) {
-          if (outcome.status === 'fulfilled' && outcome.value) {
-            appliedAdjustments.push({
-              productId: outcome.value.productId,
-              previousStock: outcome.value.previousStock,
-              newStock: outcome.value.newStock,
-              movementId: outcome.value.movementId,
-            });
+          if (outcome.status === 'fulfilled') {
+            for (const adj of outcome.value) {
+              appliedAdjustments.push(adj);
+            }
           } else if (outcome.status === 'rejected' && !firstRejection) {
             firstRejection = outcome.reason;
           }
@@ -897,10 +1045,16 @@ class SupabaseDataServiceImpl implements IDataService {
         }
       }
     } catch (stockErr) {
-      // Roll back any partial stock deductions and delete the pending sale row so DB stays consistent
-      for (const adj of appliedAdjustments) {
+      // Roll back any partial stock/lot deductions (reverse order so earliest snapshot wins)
+      for (let k = appliedAdjustments.length - 1; k >= 0; k--) {
+        const adj = appliedAdjustments[k];
         try {
-          await this.updateProduct(adj.productId, { stockQuantity: adj.previousStock });
+          await this.updateProduct(adj.productId, {
+            stockQuantity: adj.previousStock,
+            costPrice: adj.previousCostPrice,
+            sellingPrice: adj.previousSellingPrice,
+            priceLots: adj.previousLots,
+          });
         } catch (rollbackProdErr) {
           console.warn(`Rollback stock failed for product ${adj.productId}:`, rollbackProdErr);
         }
@@ -1018,40 +1172,62 @@ class SupabaseDataServiceImpl implements IDataService {
 
     const supabase = getRequiredSupabase();
 
-    // 1. Adjust inventory differences if adjustStock is true and items were updated
+    // 1. Adjust inventory differences per price lot if adjustStock is true and items were updated
     if (adjustStock && updates.items) {
-      const oldItemMap = new Map<string, number>();
-      (oldSale.items || []).forEach(i => {
-        oldItemMap.set(i.productId, (oldItemMap.get(i.productId) || 0) + i.quantity);
-      });
+      type ItemKeyEntry = { productId: string; lotId?: string; unitPrice: number; costPrice: number; qty: number };
+      const buildKeyMap = (list: Sale['items']) => {
+        const map = new Map<string, ItemKeyEntry>();
+        (list || []).forEach(i => {
+          const key = `${i.productId}::${i.lotId || ''}::${Number(i.unitPrice || 0).toFixed(2)}::${Number(i.costPrice || 0).toFixed(2)}`;
+          const cur = map.get(key);
+          if (cur) {
+            cur.qty += i.quantity;
+          } else {
+            map.set(key, {
+              productId: i.productId,
+              lotId: i.lotId,
+              unitPrice: i.unitPrice,
+              costPrice: i.costPrice,
+              qty: i.quantity,
+            });
+          }
+        });
+        return map;
+      };
 
-      const newItemMap = new Map<string, number>();
-      (updatedSale.items || []).forEach(i => {
-        newItemMap.set(i.productId, (newItemMap.get(i.productId) || 0) + i.quantity);
-      });
+      const oldItemMap = buildKeyMap(oldSale.items || []);
+      const newItemMap = buildKeyMap(updatedSale.items || []);
+      const allKeys = new Set([...oldItemMap.keys(), ...newItemMap.keys()]);
 
-      const allProductIds = new Set([...oldItemMap.keys(), ...newItemMap.keys()]);
-      for (const prodId of allProductIds) {
-        const oldQty = oldItemMap.get(prodId) || 0;
-        const newQty = newItemMap.get(prodId) || 0;
+      for (const key of allKeys) {
+        const oldEntry = oldItemMap.get(key);
+        const newEntry = newItemMap.get(key);
+        const meta = (newEntry || oldEntry)!;
+        const oldQty = oldEntry?.qty || 0;
+        const newQty = newEntry?.qty || 0;
         const diff = newQty - oldQty;
+        const lotOpts = {
+          lotId: meta.lotId,
+          sellingPrice: meta.unitPrice,
+          costPrice: meta.costPrice > 0 ? meta.costPrice : undefined,
+        };
         if (diff > 0) {
-          // Sold more: deduct from stock
           await this.applyStockAdjustment(
-            prodId,
+            meta.productId,
             -diff,
             'OUT',
             `Invoice #${updatedSale.invoiceNumber} updated (quantity increased by ${diff})`,
-            updatedSale.id
+            updatedSale.id,
+            lotOpts
           );
         } else if (diff < 0) {
-          // Sold less: restore to stock
           await this.applyStockAdjustment(
-            prodId,
+            meta.productId,
             Math.abs(diff),
             'IN',
             `Invoice #${updatedSale.invoiceNumber} updated (quantity reduced by ${Math.abs(diff)})`,
-            updatedSale.id
+            updatedSale.id,
+            lotOpts
           );
         }
       }
@@ -1181,7 +1357,12 @@ class SupabaseDataServiceImpl implements IDataService {
         req.returnQty,
         'IN',
         `Returned on Invoice #${oldSale.invoiceNumber}${reason ? ` (${reason})` : ''}`,
-        oldSale.id
+        oldSale.id,
+        {
+          lotId: target.lotId,
+          sellingPrice: target.unitPrice,
+          costPrice: target.costPrice > 0 ? target.costPrice : undefined,
+        }
       );
 
       restoredSummary.push(`${target.productName} (+${req.returnQty} ${target.unit})`);
@@ -1328,7 +1509,12 @@ class SupabaseDataServiceImpl implements IDataService {
             item.quantity,
             'IN',
             `Restored from deleted invoice #${sale.invoiceNumber}`,
-            sale.id
+            sale.id,
+            {
+              lotId: item.lotId,
+              sellingPrice: item.unitPrice,
+              costPrice: item.costPrice > 0 ? item.costPrice : undefined,
+            }
           );
         } catch (stockErr) {
           console.warn(`Could not restore stock for product ${item.productId}:`, stockErr);
@@ -1566,14 +1752,18 @@ class SupabaseDataServiceImpl implements IDataService {
 
     if (existing.status === 'Received') return existing;
 
-    // Inward stock adjustment for received items in Supabase & cache
+    // Inward stock adjustment for received items in Supabase & cache (preserving per-lot prices)
     for (const item of existing.items) {
       await this.applyStockAdjustment(
         item.productId,
         item.quantity,
         'IN',
         `Received via Purchase Order #${existing.poNumber}`,
-        existing.id
+        existing.id,
+        {
+          costPrice: item.costPrice,
+          sellingPrice: item.sellingPrice,
+        }
       );
     }
 
@@ -1678,7 +1868,11 @@ class SupabaseDataServiceImpl implements IDataService {
             -item.quantity,
             'OUT',
             `Reverted from deleted Purchase Order #${po.poNumber}`,
-            po.id
+            po.id,
+            {
+              costPrice: item.costPrice,
+              sellingPrice: item.sellingPrice,
+            }
           );
         } catch (stockErr) {
           console.warn(`Could not adjust stock for item ${item.productId}:`, stockErr);
@@ -1847,18 +2041,20 @@ class SupabaseDataServiceImpl implements IDataService {
     productId: string,
     quantityChange: number,
     type: 'IN' | 'OUT' | 'ADJUSTMENT' | 'DAMAGE',
-    reason: string
+    reason: string,
+    options?: { costPrice?: number; sellingPrice?: number; lotId?: string }
   ): Promise<void> {
     this.ensureAuthenticated();
     // Rate limit: max 30 manual stock adjustments per minute
     rateLimiter.enforceLimit('adjust_stock_limit', 30, 60 * 1000, 'perform stock adjustments');
-    const res = await this.applyStockAdjustment(productId, quantityChange, type, reason);
+    const res = await this.applyStockAdjustment(productId, quantityChange, type, reason, '', options);
     const prod = this.cache.products?.find(p => p.id === productId);
+    const rateNote = options?.sellingPrice !== undefined ? ` @ ₹${options.sellingPrice}` : '';
     auditService.logActivity(
       'STOCK_ADJUST',
       'Inventory',
       prod?.name || productId,
-      `${type} (${quantityChange >= 0 ? '+' : ''}${quantityChange})${res ? ` [${res.previousStock}→${res.newStock}]` : ''} • ${reason}`
+      `${type} (${quantityChange >= 0 ? '+' : ''}${quantityChange})${rateNote}${res ? ` [${res.previousStock}→${res.newStock}]` : ''} • ${reason}`
     );
   }
 
@@ -1867,17 +2063,54 @@ class SupabaseDataServiceImpl implements IDataService {
     quantityChange: number,
     type: 'IN' | 'OUT' | 'ADJUSTMENT' | 'DAMAGE',
     reason: string,
-    referenceId: string = ''
-  ): Promise<{ productId: string; previousStock: number; newStock: number; movementId: string } | null> {
-    const product = await this.getProductById(productId);
+    referenceId: string = '',
+    lotOptions?: { costPrice?: number; sellingPrice?: number; lotId?: string }
+  ): Promise<{
+    productId: string;
+    previousStock: number;
+    newStock: number;
+    previousCostPrice: number;
+    previousSellingPrice: number;
+    previousLots: ProductPriceLot[];
+    movementId: string;
+  } | null> {
+    const product = await this.getRawProductById(productId);
     if (!product) return null;
 
     const previousStock = product.stockQuantity;
-    const newStock = Math.max(0, previousStock + quantityChange);
+    const previousCostPrice = product.costPrice;
+    const previousSellingPrice = product.sellingPrice;
+    const previousLots = getEffectivePriceLots(product);
 
-    await this.updateProduct(productId, { stockQuantity: newStock });
+    let nextLots: ProductPriceLot[] = previousLots.map(l => ({ ...l }));
+    if (quantityChange > 0) {
+      const targetCost = lotOptions?.costPrice !== undefined ? lotOptions.costPrice : product.costPrice;
+      const targetSell = lotOptions?.sellingPrice !== undefined ? lotOptions.sellingPrice : product.sellingPrice;
+      nextLots = applyLotStockIn(nextLots, quantityChange, targetCost, targetSell);
+    } else if (quantityChange < 0) {
+      nextLots = applyLotStockOut(nextLots, Math.abs(quantityChange), lotOptions);
+    }
+
+    const newStock = Math.max(0, previousStock + quantityChange);
+    // Keep headline costPrice/sellingPrice pointed to the oldest active FIFO lot (or existing when empty)
+    const headlineLot = nextLots[0];
+    const nextCostPrice = headlineLot ? headlineLot.costPrice : product.costPrice;
+    const nextSellingPrice = headlineLot ? headlineLot.sellingPrice : product.sellingPrice;
+
+    await this.updateProduct(productId, {
+      stockQuantity: newStock,
+      costPrice: nextCostPrice,
+      sellingPrice: nextSellingPrice,
+      priceLots: nextLots,
+    });
 
     const movementId = `mvt_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+    const rateSuffix =
+      type === 'IN' &&
+      lotOptions?.sellingPrice !== undefined &&
+      Math.abs(lotOptions.sellingPrice - previousSellingPrice) > 0.01
+        ? ` (Rate ₹${lotOptions.sellingPrice})`
+        : '';
     const movement: StockMovement = {
       id: movementId,
       productId,
@@ -1888,7 +2121,7 @@ class SupabaseDataServiceImpl implements IDataService {
       newStock,
       referenceType: type === 'IN' ? 'Purchase' : type === 'OUT' ? 'Sale' : type === 'DAMAGE' ? 'Damaged_Stock' : 'Manual_Audit',
       referenceId,
-      reason,
+      reason: `${reason}${rateSuffix}`,
       date: new Date().toISOString(),
     };
 
@@ -1902,7 +2135,15 @@ class SupabaseDataServiceImpl implements IDataService {
       console.warn('Could not record stock movement in cloud database:', error);
     }
 
-    return { productId, previousStock, newStock, movementId };
+    return {
+      productId,
+      previousStock,
+      newStock,
+      previousCostPrice,
+      previousSellingPrice,
+      previousLots,
+      movementId,
+    };
   }
 
   // ==========================================

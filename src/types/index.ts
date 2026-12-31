@@ -1,5 +1,13 @@
 export type StockStatus = 'in_stock' | 'low_stock' | 'out_of_stock';
 
+export interface ProductPriceLot {
+  id: string;
+  costPrice: number;
+  sellingPrice: number;
+  quantity: number;
+  receivedAt: string;
+}
+
 export interface Product {
   id: string;
   sku: string;
@@ -17,6 +25,7 @@ export interface Product {
   supplierName?: string;
   status: StockStatus;
   isNonGst?: boolean;
+  priceLots?: ProductPriceLot[];
   imageUrl?: string;
   createdAt: string;
   updatedAt: string;
@@ -56,6 +65,7 @@ export interface SaleItem {
   quantity: number;
   unit: string;
   total: number;
+  lotId?: string;
   returnedQuantity?: number;
   isReturned?: boolean;
   returnedAt?: string;
@@ -96,6 +106,7 @@ export interface PurchaseItem {
   productId: string;
   productName: string;
   costPrice: number;
+  sellingPrice?: number;
   quantity: number;
   unit: string;
   total: number;

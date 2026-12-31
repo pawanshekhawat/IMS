@@ -10,6 +10,8 @@ import { dataService } from '../services/dataService';
 import type { Product, Supplier } from '../types';
 import { ProductCrudModal } from '../crud/ProductCrudModal';
 import { StockAdjustmentModal } from '../crud/StockAdjustmentModal';
+import { PriceLotsBadge } from '../components/common/PriceLotsBadge';
+import { formatSellingPriceDisplay } from '../utils/priceLots';
 
 export const NonGstProducts: React.FC = () => {
   const [products, setProducts] = useState<Product[]>([]);
@@ -179,9 +181,12 @@ export const NonGstProducts: React.FC = () => {
     {
       header: 'Selling Price (Net)',
       accessor: (p) => (
-        <span style={{ fontWeight: 700, color: 'var(--color-primary-800)' }}>
-          ₹{p.sellingPrice.toLocaleString('en-IN')}
-        </span>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
+          <span style={{ fontWeight: 700, color: 'var(--color-primary-800)' }}>
+            {formatSellingPriceDisplay(p)}
+          </span>
+          <PriceLotsBadge product={p} showCost compact />
+        </div>
       ),
       align: 'right',
     },

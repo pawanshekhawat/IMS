@@ -10,6 +10,8 @@ import type { Product, Supplier } from '../types';
 import { ProductCrudModal } from '../crud/ProductCrudModal';
 import { StockAdjustmentModal } from '../crud/StockAdjustmentModal';
 import { useAuth } from '../context/AuthContext';
+import { PriceLotsBadge } from '../components/common/PriceLotsBadge';
+import { formatSellingPriceDisplay } from '../utils/priceLots';
 
 export const Products: React.FC = () => {
   const { isAdmin } = useAuth();
@@ -179,9 +181,12 @@ export const Products: React.FC = () => {
     {
       header: 'Selling Price (MRP)',
       accessor: (p) => (
-        <span style={{ fontWeight: 700, color: 'var(--color-primary-800)' }}>
-          ₹{p.sellingPrice.toLocaleString('en-IN')}
-        </span>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
+          <span style={{ fontWeight: 700, color: 'var(--color-primary-800)' }}>
+            {formatSellingPriceDisplay(p)}
+          </span>
+          <PriceLotsBadge product={p} showCost={isAdmin} compact />
+        </div>
       ),
       align: 'right',
     },

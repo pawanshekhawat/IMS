@@ -15,6 +15,8 @@ import { dataService } from '../services/dataService';
 import type { Product, StockMovement } from '../types';
 import { StockAdjustmentModal } from '../crud/StockAdjustmentModal';
 import { useAuth } from '../context/AuthContext';
+import { PriceLotsBadge } from '../components/common/PriceLotsBadge';
+import { getEffectivePriceLots } from '../utils/priceLots';
 
 export const Inventory: React.FC = () => {
   const { isAdmin } = useAuth();
@@ -96,15 +98,18 @@ export const Inventory: React.FC = () => {
     {
       header: 'Stock on Hand',
       accessor: (p) => (
-        <div style={{ textAlign: 'center' }}>
-          <span style={{
-            fontSize: '15px',
-            fontWeight: 800,
-            color: p.stockQuantity === 0 ? 'var(--color-danger)' : p.stockQuantity <= p.minStockLevel ? 'var(--color-warning)' : 'var(--color-neutral-900)',
-          }}>
-            {p.stockQuantity}
-          </span>
-          <span style={{ fontSize: '11px', color: 'var(--color-neutral-500)', marginLeft: '4px' }}>{p.unit}</span>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+          <div>
+            <span style={{
+              fontSize: '15px',
+              fontWeight: 800,
+              color: p.stockQuantity === 0 ? 'var(--color-danger)' : p.stockQuantity <= p.minStockLevel ? 'var(--color-warning)' : 'var(--color-neutral-900)',
+            }}>
+              {p.stockQuantity}
+            </span>
+            <span style={{ fontSize: '11px', color: 'var(--color-neutral-500)', marginLeft: '4px' }}>{p.unit}</span>
+          </div>
+          <PriceLotsBadge product={p} showCost={isAdmin} compact />
         </div>
       ),
       align: 'center',
@@ -117,11 +122,17 @@ export const Inventory: React.FC = () => {
     ...(isAdmin ? [
       {
         header: 'Stock Valuation',
-        accessor: (p: Product) => (
-          <span style={{ fontWeight: 700, color: 'var(--color-neutral-800)', fontSize: '13px' }}>
-            ₹{(p.costPrice * p.stockQuantity).toLocaleString('en-IN')}
-          </span>
-        ),
+        accessor: (p: Product) => {
+          const lots = getEffectivePriceLots(p);
+          const valuation = lots.length > 0
+            ? lots.reduce((sum, l) => sum + l.costPrice * l.quantity, 0)
+            : p.costPrice * p.stockQuantity;
+          return (
+            <span style={{ fontWeight: 700, color: 'var(--color-neutral-800)', fontSize: '13px' }}>
+              ₹{Math.round(valuation).toLocaleString('en-IN')}
+            </span>
+          );
+        },
         align: 'right' as const,
       },
     ] : []),
